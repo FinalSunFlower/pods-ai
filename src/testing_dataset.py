@@ -215,17 +215,19 @@ def load_testing_dataset_metadata(
     for declared_versions, source in version_fields:
         if not declared_versions:
             continue
-        normalized_versions: list[str] = []
+        normalized_versions: dict[tuple[str, str], Optional[str]] = {}
         for declared_version in declared_versions:
-            normalized_version = declared_version.strip()
-            if normalized_version[:1].lower() == "v":
-                normalized_version = normalized_version[1:]
-            if normalized_version not in normalized_versions:
-                normalized_versions.append(normalized_version)
+            normalized_version = _normalize_version(declared_version)
+            key = (
+                ("valid", normalized_version)
+                if normalized_version is not None
+                else ("invalid", declared_version.strip())
+            )
+            normalized_versions.setdefault(key, normalized_version)
         if len(normalized_versions) != 1:
             warnings.append(f"ignoring inconsistent dataset versions in {source}")
             continue
-        version = _normalize_version(normalized_versions[0])
+        version = next(iter(normalized_versions.values()))
         if version is not None:
             version_source = source
             break

@@ -115,6 +115,22 @@ def test_manifest_rejects_distinct_normalized_versions(tmp_path):
     )
 
 
+def test_manifest_rejects_repeated_version_prefix(tmp_path):
+    manifest_path = tmp_path / "testing.csv"
+    manifest_path.write_text(
+        "Category,Version\nresident,vv1.2.3\n",
+        encoding="utf-8",
+    )
+
+    metadata = load_testing_dataset_metadata(
+        manifest_path=manifest_path,
+        allow_head_tag=False,
+    )
+
+    assert metadata.dataset_version == "unversioned"
+    assert any("invalid dataset version 'vv1.2.3'" in warning for warning in metadata.warnings)
+
+
 def test_blank_hydrophone_site_falls_back_to_site_alias(tmp_path):
     manifest_path = tmp_path / "testing.csv"
     manifest_path.write_text(

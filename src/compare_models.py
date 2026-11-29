@@ -925,14 +925,14 @@ def main() -> int:
     metadata_path = (
         Path(args.dataset_metadata)
         if args.dataset_metadata
-        else Path("output/csv/testing_60s_samples.metadata.json")
+        else repo_path / "output" / "csv" / "testing_60s_samples.metadata.json"
         if uses_default_wav_dir
         else wav_dir / "dataset.json"
     )
     manifest_path = (
         Path(args.dataset_manifest)
         if args.dataset_manifest
-        else Path("output/csv/testing_60s_samples.csv")
+        else repo_path / "output" / "csv" / "testing_60s_samples.csv"
         if uses_default_wav_dir
         else None
     )

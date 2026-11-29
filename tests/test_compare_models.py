@@ -1721,3 +1721,61 @@ def test_external_default_wav_dir_does_not_inherit_repository_head_tag(
     git_run.assert_not_called()
     output = capsys.readouterr().out
     assert output.count("dataset_version: unversioned") == 2
+
+
+def test_external_cwd_loads_default_metadata_and_manifest_from_repo(
+    tmp_path, monkeypatch, capsys
+):
+    """Default dataset files are resolved relative to the source repository."""
+    import compare_models
+    from compare_models import ModelResult, main
+
+    repo_path = tmp_path / "source-repo"
+    wav_dir = repo_path / "output" / "testing-wav"
+    _make_wav(wav_dir, "resident")
+    repo_csv_dir = repo_path / "output" / "csv"
+    repo_csv_dir.mkdir(parents=True)
+    (repo_csv_dir / "testing_60s_samples.metadata.json").write_text(
+        '{"git_tag":"TestingDataset.v3.2.1"}',
+        encoding="utf-8",
+    )
+    (repo_csv_dir / "testing_60s_samples.csv").write_text(
+        "Category,dataset_version\nresident,3.2.1\n",
+        encoding="utf-8",
+    )
+
+    cwd_csv_dir = tmp_path / "output" / "csv"
+    cwd_csv_dir.mkdir(parents=True)
+    (cwd_csv_dir / "testing_60s_samples.metadata.json").write_text(
+        '{"git_tag":"TestingDataset.v9.9.9"}',
+        encoding="utf-8",
+    )
+    (cwd_csv_dir / "testing_60s_samples.csv").write_text(
+        "Category,dataset_version\nresident,9.9.9\n",
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(
+        compare_models, "__file__", str(repo_path / "src" / "compare_models.py")
+    )
+    monkeypatch.chdir(tmp_path)
+    args = [
+        "compare_models.py",
+        "--wav-dir",
+        str(wav_dir),
+        "--models",
+        "podsai",
+        "--max-samples",
+        "1",
+    ]
+
+    with (
+        patch.object(sys, "argv", args),
+        patch("compare_models.get_model_inference", return_value=object()),
+        patch("compare_models.evaluate_model", return_value=ModelResult("podsai")),
+    ):
+        assert main() == 0
+
+    output = capsys.readouterr().out
+    assert output.count("dataset_version: v3.2.1") == 2
+    assert output.count("dataset_git_tag: TestingDataset.v3.2.1") == 2
