@@ -80,6 +80,41 @@ def test_reads_version_and_optional_site_columns_from_csv(tmp_path):
     assert metadata.hydrophone_sites == ("lab", "mast")
 
 
+def test_manifest_normalizes_and_deduplicates_version_prefixes(tmp_path):
+    manifest_path = tmp_path / "testing.csv"
+    manifest_path.write_text(
+        "Category,Version\nresident,1.2.3\ntransient,v1.2.3\nhumpback,V1.2.3\n",
+        encoding="utf-8",
+    )
+
+    metadata = load_testing_dataset_metadata(
+        manifest_path=manifest_path,
+        allow_head_tag=False,
+    )
+
+    assert metadata.dataset_version == "v1.2.3"
+    assert metadata.warnings == ()
+
+
+def test_manifest_rejects_distinct_normalized_versions(tmp_path):
+    manifest_path = tmp_path / "testing.csv"
+    manifest_path.write_text(
+        "Category,Version\nresident,1.2.3\ntransient,1.2.4\n",
+        encoding="utf-8",
+    )
+
+    metadata = load_testing_dataset_metadata(
+        manifest_path=manifest_path,
+        allow_head_tag=False,
+    )
+
+    assert metadata.dataset_version == "unversioned"
+    assert any(
+        "ignoring inconsistent dataset versions in manifest" in warning
+        for warning in metadata.warnings
+    )
+
+
 def test_blank_hydrophone_site_falls_back_to_site_alias(tmp_path):
     manifest_path = tmp_path / "testing.csv"
     manifest_path.write_text(

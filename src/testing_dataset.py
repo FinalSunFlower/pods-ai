@@ -36,7 +36,7 @@ def _normalize_version(value: Any) -> Optional[str]:
     if not isinstance(value, str):
         return None
     version = value.strip()
-    if version.startswith("v"):
+    if version[:1].lower() == "v":
         version = version[1:]
     if not _SEMVER.fullmatch(version):
         return None
@@ -215,10 +215,17 @@ def load_testing_dataset_metadata(
     for declared_versions, source in version_fields:
         if not declared_versions:
             continue
-        if len(declared_versions) != 1:
+        normalized_versions: list[str] = []
+        for declared_version in declared_versions:
+            normalized_version = declared_version.strip()
+            if normalized_version[:1].lower() == "v":
+                normalized_version = normalized_version[1:]
+            if normalized_version not in normalized_versions:
+                normalized_versions.append(normalized_version)
+        if len(normalized_versions) != 1:
             warnings.append(f"ignoring inconsistent dataset versions in {source}")
             continue
-        version = _normalize_version(declared_versions[0])
+        version = _normalize_version(normalized_versions[0])
         if version is not None:
             version_source = source
             break

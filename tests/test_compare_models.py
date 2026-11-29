@@ -1697,3 +1697,27 @@ def test_custom_wav_dir_does_not_inherit_repository_head_tag(tmp_path, capsys):
     output = capsys.readouterr().out
     assert output.count("dataset_version: unversioned") == 2
     assert "source_id: archive-only" in output
+
+
+def test_external_default_wav_dir_does_not_inherit_repository_head_tag(
+    tmp_path, monkeypatch, capsys
+):
+    """An external output/testing-wav directory must not use the repo's HEAD tag."""
+    from compare_models import ModelResult, main
+
+    wav_dir = tmp_path / "output" / "testing-wav"
+    _make_wav(wav_dir, "resident")
+    monkeypatch.chdir(tmp_path)
+    args = ["compare_models.py", "--models", "podsai", "--max-samples", "1"]
+
+    with (
+        patch.object(sys, "argv", args),
+        patch("compare_models.get_model_inference", return_value=object()),
+        patch("compare_models.evaluate_model", return_value=ModelResult("podsai")),
+        patch("testing_dataset.subprocess.run") as git_run,
+    ):
+        assert main() == 0
+
+    git_run.assert_not_called()
+    output = capsys.readouterr().out
+    assert output.count("dataset_version: unversioned") == 2

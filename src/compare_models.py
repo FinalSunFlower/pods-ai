@@ -919,8 +919,9 @@ def main() -> int:
     if args.max_samples is not None:
         print(f"  (limited to first {args.max_samples} samples)")
     print(f"WAV directory: {wav_dir}")
-    default_wav_dir = Path("output/testing-wav")
-    uses_default_wav_dir = wav_dir.resolve() == default_wav_dir.resolve()
+    repo_path = Path(__file__).resolve().parent.parent
+    default_wav_dir = (repo_path / "output" / "testing-wav").resolve()
+    uses_default_wav_dir = wav_dir.resolve() == default_wav_dir
     metadata_path = (
         Path(args.dataset_metadata)
         if args.dataset_metadata
@@ -938,7 +939,7 @@ def main() -> int:
     dataset_metadata = load_testing_dataset_metadata(
         metadata_path=metadata_path,
         manifest_path=manifest_path,
-        repo_path=Path(__file__).resolve().parent.parent,
+        repo_path=repo_path,
         allow_head_tag=uses_default_wav_dir,
     )
     for warning in dataset_metadata.warnings:
