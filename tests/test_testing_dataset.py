@@ -30,30 +30,11 @@ def test_sidecar_git_tag_derives_dataset_version(tmp_path):
     assert metadata.warnings == ()
 
 
-def test_sidecar_accepts_non_version_source_metadata(tmp_path):
-    """Allow source metadata without treating it as a version declaration."""
-    metadata = load_testing_dataset_metadata(
-        metadata_path=_write_sidecar(
-            tmp_path,
-            {
-                "git_tag": "TestingDataset.v1.2.3",
-                "source_id": "orcasite:rpi_orcasound_lab:2025-01-01T00:00:00Z",
-                "site": "orcasound_lab",
-                "hydrophone": "rpi_orcasound_lab",
-            },
-        ),
-        allow_head_tag=False,
-    )
-
-    assert metadata.dataset_version == "v1.2.3"
-    assert metadata.git_tag == "TestingDataset.v1.2.3"
-
-
 def test_sidecar_requires_git_tag(tmp_path):
     """Reject a present sidecar that omits the required tag."""
     with pytest.raises(ValueError, match="valid 'git_tag'"):
         load_testing_dataset_metadata(
-            metadata_path=_write_sidecar(tmp_path, {"source_id": "sample"}),
+            metadata_path=_write_sidecar(tmp_path, {}),
             allow_head_tag=False,
         )
 

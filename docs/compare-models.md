@@ -54,8 +54,7 @@ CSV manifests are sample lists only and never declare dataset versions.
 
 Use the exact `TestingDataset.vMAJOR.MINOR.PATCH` tag form. The sidecar tag
 automatically exposes the corresponding `vMAJOR.MINOR.PATCH` value as
-`dataset_version`. Optional source metadata fields such as `source_id`, `site`,
-and `hydrophone` do not affect version resolution.
+`dataset_version`. The sidecar contains only the `git_tag` field.
 
 Example sidecar:
 

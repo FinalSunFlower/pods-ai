@@ -17,7 +17,7 @@ _DATASET_TAG = re.compile(
     r"(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)"
     r")$"
 )
-_ALLOWED_SIDECAR_FIELDS = {"git_tag", "source_id", "site", "hydrophone"}
+_ALLOWED_SIDECAR_FIELDS = {"git_tag"}
 
 
 @dataclass(frozen=True)
@@ -96,9 +96,9 @@ def load_testing_dataset_metadata(
     """Load dataset version metadata from a sidecar or the repository HEAD.
 
     A present JSON sidecar is authoritative and must contain only the supported
-    ``git_tag`` field (plus optional non-version source metadata). The version
-    exposed to callers is derived from that tag. CSV manifests are sample lists
-    and are deliberately not consulted for version information.
+    ``git_tag`` field. The version exposed to callers is derived from that tag.
+    CSV manifests are sample lists and are deliberately not consulted for
+    version information.
 
     Args:
         metadata_path: Optional JSON sidecar path.

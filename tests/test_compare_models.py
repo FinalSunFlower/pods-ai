@@ -1658,6 +1658,39 @@ def test_main_logs_dataset_version_and_tag(tmp_path, capsys):
     assert output.count("dataset_git_tag: TestingDataset.v4.5.6") == 2
 
 
+def test_main_rejects_sidecar_with_extra_field_before_loading_model(tmp_path, capsys):
+    """The compare CLI accepts only the dataset tag in its sidecar."""
+    from compare_models import main
+
+    wav_dir = tmp_path / "testing-wav"
+    _make_wav(wav_dir, "resident")
+    metadata_path = tmp_path / "dataset.json"
+    metadata_path.write_text(
+        '{"git_tag":"TestingDataset.v4.5.6","unexpected":true}',
+        encoding="utf-8",
+    )
+    args = [
+        "compare_models.py",
+        "--wav-dir",
+        str(wav_dir),
+        "--models",
+        "podsai",
+        "--dataset-metadata",
+        str(metadata_path),
+        "--max-samples",
+        "1",
+    ]
+
+    with (
+        patch.object(sys, "argv", args),
+        patch("compare_models.get_model_inference") as load_model,
+    ):
+        assert main() == 1
+
+    load_model.assert_not_called()
+    assert "unsupported dataset metadata field" in capsys.readouterr().err
+
+
 def test_main_legacy_dataset_reports_unversioned_without_failing(tmp_path, capsys):
     """Keep legacy datasets without metadata usable by the compare CLI."""
     from compare_models import ModelResult, main
