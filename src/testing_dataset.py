@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Copyright (c) PODS-AI contributors
 # SPDX-License-Identifier: MIT
-"""Testing dataset version and optional provenance metadata helpers."""
+"""Testing dataset version metadata helpers."""
 
 import csv
 import json
@@ -23,16 +23,15 @@ _DATASET_TAG = re.compile(r"^TestingDataset\.v(?P<version>.+)$")
 
 @dataclass(frozen=True)
 class TestingDatasetMetadata:
-    """Version and optional source/site metadata for an evaluation dataset."""
+    """Version metadata for an evaluation dataset."""
 
     dataset_version: str = "unversioned"
     git_tag: Optional[str] = None
-    source_ids: tuple[str, ...] = ()
-    hydrophone_sites: tuple[str, ...] = ()
     warnings: tuple[str, ...] = ()
 
 
 def _normalize_version(value: Any) -> Optional[str]:
+    """Normalize a semantic version, returning ``None`` when it is invalid."""
     if not isinstance(value, str):
         return None
     version = value.strip()
@@ -44,6 +43,7 @@ def _normalize_version(value: Any) -> Optional[str]:
 
 
 def _as_values(value: Any) -> tuple[str, ...]:
+    """Convert a scalar or collection of strings into unique nonblank values."""
     if isinstance(value, str):
         candidates = value.split(",")
     elif isinstance(value, (list, tuple, set)):
@@ -60,6 +60,7 @@ def _as_values(value: Any) -> tuple[str, ...]:
 
 
 def _field_values(data: dict[str, Any], *names: str) -> tuple[str, ...]:
+    """Return the first populated metadata field from the supplied aliases."""
     for name in names:
         if name in data:
             values = _as_values(data[name])
@@ -69,6 +70,7 @@ def _field_values(data: dict[str, Any], *names: str) -> tuple[str, ...]:
 
 
 def _read_json_metadata(path: Path) -> tuple[dict[str, Any], list[str]]:
+    """Read a JSON sidecar and return nonfatal diagnostics for invalid input."""
     try:
         with path.open(encoding="utf-8") as handle:
             data = json.load(handle)
@@ -80,44 +82,35 @@ def _read_json_metadata(path: Path) -> tuple[dict[str, Any], list[str]]:
 
 
 def _normalized_csv_header(header: Optional[str]) -> str:
+    """Normalize a CSV header for punctuation-insensitive matching."""
     if not header:
         return ""
     return re.sub(r"[^a-z0-9]", "", header.lower())
 
 
 def _read_manifest_metadata(path: Path) -> tuple[dict[str, Any], list[str]]:
+    """Read supported dataset version and tag columns from a CSV manifest."""
     try:
         with path.open(newline="", encoding="utf-8-sig") as handle:
             reader = csv.DictReader(handle, strict=True)
             versions: list[str] = []
             tags: list[str] = []
-            sources: list[str] = []
-            sites: list[str] = []
             for row in reader:
                 values = {
                     _normalized_csv_header(key): value for key, value in row.items()
                 }
-                version_values = _as_values(values.get("datasetversion")) or _as_values(
-                    values.get("version")
-                )
-                versions.extend(version_values)
+                versions.extend(_as_values(values.get("datasetversion")))
                 tags.extend(_as_values(values.get("gittag")))
-                sources.extend(_as_values(values.get("sourceid")))
-                site_values = _as_values(values.get("hydrophonesite")) or _as_values(
-                    values.get("site")
-                )
-                sites.extend(site_values)
     except (OSError, UnicodeError, csv.Error) as exc:
         return {}, [f"could not read dataset manifest {path}: {exc}"]
     return {
         "dataset_version": tuple(dict.fromkeys(versions)),
         "git_tag": tuple(dict.fromkeys(tags)),
-        "source_id": tuple(dict.fromkeys(sources)),
-        "hydrophone_site": tuple(dict.fromkeys(sites)),
     }, []
 
 
 def _tag_version(tag: Any) -> Optional[str]:
+    """Extract and normalize a semantic version from a dataset tag."""
     if not isinstance(tag, str):
         return None
     match = _DATASET_TAG.fullmatch(tag.strip())
@@ -127,6 +120,7 @@ def _tag_version(tag: Any) -> Optional[str]:
 
 
 def _tag_at_head(repo_path: Optional[Path]) -> Optional[str]:
+    """Return the unique valid testing dataset tag attached to repository HEAD."""
     command = ["git"]
     if repo_path is not None:
         command.extend(("-C", str(repo_path)))
@@ -155,8 +149,9 @@ def load_testing_dataset_metadata(
 ) -> TestingDatasetMetadata:
     """Load optional metadata without making legacy dataset inputs fail.
 
-    JSON sidecar values take precedence over manifest columns. A semantic
-    dataset tag at the checked-out commit is used when metadata has no version.
+    JSON sidecar and CSV manifest declarations are checked for consistency. A
+    semantic dataset tag at the checked-out commit is used when metadata has
+    no version or tag.
 
     Args:
         metadata_path: Optional JSON sidecar path.
@@ -166,6 +161,9 @@ def load_testing_dataset_metadata(
 
     Returns:
         Parsed metadata, using ``unversioned`` when no valid version is found.
+
+    Raises:
+        ValueError: If explicit version or tag declarations conflict.
     """
     warnings: list[str] = []
     metadata: dict[str, Any] = {}
@@ -178,94 +176,69 @@ def load_testing_dataset_metadata(
         manifest, read_warnings = _read_manifest_metadata(manifest_path)
         warnings.extend(read_warnings)
 
-    metadata_tags = _field_values(metadata, "git_tag")
-    manifest_tags = manifest.get("git_tag", ())
-    tag: Optional[str] = None
-    tag_source: Optional[str] = None
-    tagged_version: Optional[str] = None
-    for candidate_tags, source in (
-        (metadata_tags, "metadata"),
-        (manifest_tags, "manifest"),
-    ):
-        if len(candidate_tags) != 1:
-            if candidate_tags:
-                warnings.append(
-                    f"ignoring inconsistent dataset git_tag values in {source}"
-                )
-            continue
-        candidate = candidate_tags[0]
+    declared_versions = (
+        *_field_values(metadata, "dataset_version"),
+        *_field_values(metadata, "version"),
+        *manifest.get("dataset_version", ()),
+    )
+    normalized_versions: list[str] = []
+    invalid_versions: list[str] = []
+    for declared_version in declared_versions:
+        normalized_version = _normalize_version(declared_version)
+        if normalized_version is None:
+            invalid_versions.append(declared_version)
+            warnings.append(
+                f"ignoring invalid dataset version {declared_version!r}; "
+                "expected semantic version MAJOR.MINOR.PATCH"
+            )
+        elif normalized_version not in normalized_versions:
+            normalized_versions.append(normalized_version)
+    if len(normalized_versions) > 1:
+        raise ValueError(
+            f"inconsistent dataset_version declarations: {normalized_versions}"
+        )
+    version = normalized_versions[0] if normalized_versions else None
+
+    declared_tags = (
+        *_field_values(metadata, "git_tag"),
+        *manifest.get("git_tag", ()),
+    )
+    valid_tags: list[tuple[str, str]] = []
+    for candidate in declared_tags:
         candidate_version = _tag_version(candidate)
         if candidate_version is None:
             warnings.append(
-                f"ignoring invalid dataset git_tag {candidate!r}; expected TestingDataset.v<semver>"
+                f"ignoring invalid dataset git_tag {candidate!r}; "
+                "expected TestingDataset.v<semver>"
             )
-            continue
-        tag = candidate
-        tag_source = source
-        tagged_version = candidate_version
-        break
-
-    version: Optional[str] = None
-    version_source: Optional[str] = None
-    version_fields = (
-        (_field_values(metadata, "dataset_version"), "metadata dataset_version"),
-        (_field_values(metadata, "version"), "metadata version"),
-        (manifest.get("dataset_version", ()), "manifest"),
-    )
-    for declared_versions, source in version_fields:
-        if not declared_versions:
-            continue
-        normalized_versions: dict[tuple[str, str], Optional[str]] = {}
-        for declared_version in declared_versions:
-            normalized_version = _normalize_version(declared_version)
-            key = (
-                ("valid", normalized_version)
-                if normalized_version is not None
-                else ("invalid", declared_version.strip())
-            )
-            normalized_versions.setdefault(key, normalized_version)
-        if len(normalized_versions) != 1:
-            warnings.append(f"ignoring inconsistent dataset versions in {source}")
-            continue
-        version = next(iter(normalized_versions.values()))
-        if version is not None:
-            version_source = source
-            break
-        warnings.append(
-            f"ignoring invalid dataset version {declared_versions[0]!r}; expected semantic version MAJOR.MINOR.PATCH"
+        else:
+            valid_tags.append((candidate, candidate_version))
+    tagged_versions = tuple(dict.fromkeys(value for _, value in valid_tags))
+    if len(tagged_versions) > 1:
+        raise ValueError(
+            f"inconsistent dataset git_tag declarations: {tagged_versions}"
         )
 
-    if tagged_version is not None:
-        if (
-            version is not None
-            and version_source is not None
-            and version_source.startswith("metadata")
-            and tag_source == "manifest"
-            and version != tagged_version
-        ):
-            warnings.append(
-                f"ignoring manifest git_tag {tag} because sidecar dataset version "
-                f"{version} has higher precedence"
-            )
-            tag = None
-        else:
-            if version is not None and version != tagged_version:
-                warnings.append(
-                    f"dataset version {version} does not match git tag {tag}; using tag version"
-                )
-            version = tagged_version
+    tag = valid_tags[0][0] if valid_tags else None
+    tagged_version = tagged_versions[0] if tagged_versions else None
+    if invalid_versions and tagged_version is not None:
+        raise ValueError(
+            f"invalid dataset_version declaration cannot be checked against git_tag {tag}: "
+            f"{invalid_versions}"
+        )
+    if version is not None and tagged_version is not None and version != tagged_version:
+        raise ValueError(
+            f"dataset_version {version} does not match git_tag {tag} "
+            f"(version {tagged_version})"
+        )
+    if version is None and tagged_version is not None:
+        version = tagged_version
     elif version is None and allow_head_tag:
         tag = _tag_at_head(repo_path)
         version = _tag_version(tag)
 
-    source_ids = _field_values(metadata, "source_id") or manifest.get("source_id", ())
-    hydrophone_sites = _field_values(
-        metadata, "hydrophone_site", "site"
-    ) or manifest.get("hydrophone_site", ())
     return TestingDatasetMetadata(
         dataset_version=version or "unversioned",
         git_tag=tag,
-        source_ids=source_ids,
-        hydrophone_sites=hydrophone_sites,
         warnings=tuple(warnings),
     )

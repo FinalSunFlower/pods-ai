@@ -1362,6 +1362,7 @@ class TestMainCLI:
 
     # Test that if the user doesn't specify any variants, the original behavior is preserved
     def test_orcahello_aggregation_defaults(self, tmp_path):
+        """Use the default OrcaHello aggregation when no variants are configured."""
         from compare_models import ModelResult, main
 
         wav_dir = tmp_path / "testing-wav"
@@ -1476,6 +1477,7 @@ class TestConfusionMatrix:
         wav_files += _make_wav(wav_dir, "humpback", "rpi_sunset_bay", "2023_08_20_00_00_00_PST")
 
         def fake_infer(wav_path, model_type, model_path, model_revision=None, inference_model=None):
+            """Return a prediction tailored to the sample path."""
             if "humpback" in str(wav_path):
                 return {"global_prediction_label": "water", "global_confidence": 0.7, "predict_time": 1.0}
             return {"global_prediction_label": "resident", "global_confidence": 0.9, "predict_time": 1.0}
@@ -1630,16 +1632,15 @@ class TestConfusionMatrix:
         assert "resident" in captured
 
 
-def test_main_logs_dataset_version_and_optional_metadata(tmp_path, capsys):
-    """The CLI identifies the dataset in the run log and result summary."""
+def test_main_logs_dataset_version_and_tag(tmp_path, capsys):
+    """The CLI reports the normalized dataset version and matching tag."""
     from compare_models import ModelResult, main
 
     wav_dir = tmp_path / "testing-wav"
     _make_wav(wav_dir, "resident")
     metadata_path = tmp_path / "dataset.json"
     metadata_path.write_text(
-        '{"dataset_version":"v4.5.6","source_id":"archive-a",'
-        '"hydrophone_site":"rpi_orcasound_lab"}',
+        '{"dataset_version":"v4.5.6","git_tag":"TestingDataset.v4.5.6"}',
         encoding="utf-8",
     )
     args = [
@@ -1654,12 +1655,11 @@ def test_main_logs_dataset_version_and_optional_metadata(tmp_path, capsys):
 
     output = capsys.readouterr().out
     assert output.count("dataset_version: v4.5.6") == 2
-    assert "source_id: archive-a" in output
-    assert "hydrophone_site: rpi_orcasound_lab" in output
+    assert output.count("dataset_git_tag: TestingDataset.v4.5.6") == 2
 
 
 def test_main_legacy_dataset_reports_unversioned_without_failing(tmp_path, capsys):
-    """Old WAV directories and missing manifests retain successful behavior."""
+    """Keep legacy datasets without metadata usable by the compare CLI."""
     from compare_models import ModelResult, main
 
     wav_dir = tmp_path / "testing-wav"
@@ -1676,13 +1676,13 @@ def test_main_legacy_dataset_reports_unversioned_without_failing(tmp_path, capsy
 
 
 def test_custom_wav_dir_does_not_inherit_repository_head_tag(tmp_path, capsys):
-    """A custom dataset with provenance only stays unversioned without probing HEAD."""
+    """A custom dataset stays unversioned without probing the repository HEAD."""
     from compare_models import ModelResult, main
 
     wav_dir = tmp_path / "custom-testing-wav"
     _make_wav(wav_dir, "resident")
     (wav_dir / "dataset.json").write_text(
-        '{"source_id":"archive-only"}',
+        '{"note":"legacy sidecar metadata"}',
         encoding="utf-8",
     )
     args = ["compare_models.py", "--wav-dir", str(wav_dir), "--models", "podsai"]
@@ -1696,7 +1696,6 @@ def test_custom_wav_dir_does_not_inherit_repository_head_tag(tmp_path, capsys):
     git_run.assert_not_called()
     output = capsys.readouterr().out
     assert output.count("dataset_version: unversioned") == 2
-    assert "source_id: archive-only" in output
 
 
 def test_external_default_wav_dir_does_not_inherit_repository_head_tag(
@@ -1779,3 +1778,58 @@ def test_external_cwd_loads_default_metadata_and_manifest_from_repo(
     output = capsys.readouterr().out
     assert output.count("dataset_version: v3.2.1") == 2
     assert output.count("dataset_git_tag: TestingDataset.v3.2.1") == 2
+
+
+def test_explicit_relative_metadata_paths_remain_cwd_relative(
+    tmp_path, monkeypatch, capsys
+):
+    """Resolve explicitly supplied relative metadata paths from the working directory."""
+    import compare_models
+    from compare_models import ModelResult, main
+
+    repo_path = tmp_path / "source-repo"
+    wav_dir = repo_path / "output" / "testing-wav"
+    _make_wav(wav_dir, "resident")
+    repo_csv_dir = repo_path / "output" / "csv"
+    repo_csv_dir.mkdir(parents=True)
+    (repo_csv_dir / "testing_60s_samples.metadata.json").write_text(
+        '{"dataset_version":"8.8.8"}',
+        encoding="utf-8",
+    )
+
+    (tmp_path / "explicit-metadata.json").write_text(
+        '{"dataset_version":"5.6.7","git_tag":"TestingDataset.v5.6.7"}',
+        encoding="utf-8",
+    )
+    (tmp_path / "explicit-manifest.csv").write_text(
+        "Category,dataset_version\nresident,5.6.7\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        compare_models, "__file__", str(repo_path / "src" / "compare_models.py")
+    )
+    monkeypatch.chdir(tmp_path)
+    args = [
+        "compare_models.py",
+        "--wav-dir",
+        str(wav_dir),
+        "--dataset-metadata",
+        "explicit-metadata.json",
+        "--dataset-manifest",
+        "explicit-manifest.csv",
+        "--models",
+        "podsai",
+        "--max-samples",
+        "1",
+    ]
+
+    with (
+        patch.object(sys, "argv", args),
+        patch("compare_models.get_model_inference", return_value=object()),
+        patch("compare_models.evaluate_model", return_value=ModelResult("podsai")),
+    ):
+        assert main() == 0
+
+    output = capsys.readouterr().out
+    assert output.count("dataset_version: v5.6.7") == 2
+    assert output.count("dataset_git_tag: TestingDataset.v5.6.7") == 2

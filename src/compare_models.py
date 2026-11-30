@@ -218,6 +218,7 @@ class ModelResult:
 
 
 def get_category_from_path(wav_path: Path, wav_dir: Path) -> str:
+    """Return the category directory containing a WAV file."""
     relative_path = wav_path.relative_to(wav_dir)
     if len(relative_path.parts) != 2:
         return None
@@ -637,10 +638,6 @@ def print_summary(
         print(f"dataset_version: {dataset_metadata.dataset_version}")
         if dataset_metadata.git_tag:
             print(f"dataset_git_tag: {dataset_metadata.git_tag}")
-        if dataset_metadata.source_ids:
-            print(f"source_id: {', '.join(dataset_metadata.source_ids)}")
-        if dataset_metadata.hydrophone_sites:
-            print(f"hydrophone_site: {', '.join(dataset_metadata.hydrophone_sites)}")
     print(separator)
     print(header)
     print("-" * len(header))
@@ -709,7 +706,7 @@ def main() -> int:
         metavar="JSON_PATH",
         help=(
             "Optional JSON metadata sidecar containing dataset_version/version, "
-            "git_tag, source_id, and hydrophone_site."
+            "git_tag."
         ),
     )
     parser.add_argument(
@@ -717,8 +714,8 @@ def main() -> int:
         default=None,
         metavar="CSV_PATH",
         help=(
-            "Optional dataset CSV manifest. Version and source/site metadata "
-            "columns are read when present."
+            "Optional dataset CSV manifest. dataset_version and git_tag columns "
+            "are read when present."
         ),
     )
     parser.add_argument(
@@ -947,10 +944,6 @@ def main() -> int:
     print(f"dataset_version: {dataset_metadata.dataset_version}")
     if dataset_metadata.git_tag:
         print(f"dataset_git_tag: {dataset_metadata.git_tag}")
-    if dataset_metadata.source_ids:
-        print(f"source_id: {', '.join(dataset_metadata.source_ids)}")
-    if dataset_metadata.hydrophone_sites:
-        print(f"hydrophone_site: {', '.join(dataset_metadata.hydrophone_sites)}")
     print(f"Models to evaluate: {', '.join(models)}")
     print()
 
