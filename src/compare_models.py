@@ -705,17 +705,8 @@ def main() -> int:
         default=None,
         metavar="JSON_PATH",
         help=(
-            "Optional JSON metadata sidecar containing dataset_version/version, "
-            "git_tag."
-        ),
-    )
-    parser.add_argument(
-        "--dataset-manifest",
-        default=None,
-        metavar="CSV_PATH",
-        help=(
-            "Optional dataset CSV manifest. dataset_version and git_tag columns "
-            "are read when present."
+            "Optional JSON metadata sidecar containing git_tag. "
+            "The tag must use TestingDataset.vMAJOR.MINOR.PATCH format."
         ),
     )
     parser.add_argument(
@@ -926,19 +917,15 @@ def main() -> int:
         if uses_default_wav_dir
         else wav_dir / "dataset.json"
     )
-    manifest_path = (
-        Path(args.dataset_manifest)
-        if args.dataset_manifest
-        else repo_path / "output" / "csv" / "testing_60s_samples.csv"
-        if uses_default_wav_dir
-        else None
-    )
-    dataset_metadata = load_testing_dataset_metadata(
-        metadata_path=metadata_path,
-        manifest_path=manifest_path,
-        repo_path=repo_path,
-        allow_head_tag=uses_default_wav_dir,
-    )
+    try:
+        dataset_metadata = load_testing_dataset_metadata(
+            metadata_path=metadata_path,
+            repo_path=repo_path,
+            allow_head_tag=uses_default_wav_dir,
+        )
+    except ValueError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
     for warning in dataset_metadata.warnings:
         print(f"Warning: {warning}", file=sys.stderr)
     print(f"dataset_version: {dataset_metadata.dataset_version}")

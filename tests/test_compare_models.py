@@ -1640,7 +1640,7 @@ def test_main_logs_dataset_version_and_tag(tmp_path, capsys):
     _make_wav(wav_dir, "resident")
     metadata_path = tmp_path / "dataset.json"
     metadata_path.write_text(
-        '{"dataset_version":"v4.5.6","git_tag":"TestingDataset.v4.5.6"}',
+        '{"git_tag":"TestingDataset.v4.5.6"}',
         encoding="utf-8",
     )
     args = [
@@ -1681,10 +1681,6 @@ def test_custom_wav_dir_does_not_inherit_repository_head_tag(tmp_path, capsys):
 
     wav_dir = tmp_path / "custom-testing-wav"
     _make_wav(wav_dir, "resident")
-    (wav_dir / "dataset.json").write_text(
-        '{"note":"legacy sidecar metadata"}',
-        encoding="utf-8",
-    )
     args = ["compare_models.py", "--wav-dir", str(wav_dir), "--models", "podsai"]
 
     with patch.object(sys, "argv", args), \
@@ -1722,7 +1718,7 @@ def test_external_default_wav_dir_does_not_inherit_repository_head_tag(
     assert output.count("dataset_version: unversioned") == 2
 
 
-def test_external_cwd_loads_default_metadata_and_manifest_from_repo(
+def test_external_cwd_loads_default_metadata_from_repo(
     tmp_path, monkeypatch, capsys
 ):
     """Default dataset files are resolved relative to the source repository."""
@@ -1738,19 +1734,10 @@ def test_external_cwd_loads_default_metadata_and_manifest_from_repo(
         '{"git_tag":"TestingDataset.v3.2.1"}',
         encoding="utf-8",
     )
-    (repo_csv_dir / "testing_60s_samples.csv").write_text(
-        "Category,dataset_version\nresident,3.2.1\n",
-        encoding="utf-8",
-    )
-
     cwd_csv_dir = tmp_path / "output" / "csv"
     cwd_csv_dir.mkdir(parents=True)
     (cwd_csv_dir / "testing_60s_samples.metadata.json").write_text(
         '{"git_tag":"TestingDataset.v9.9.9"}',
-        encoding="utf-8",
-    )
-    (cwd_csv_dir / "testing_60s_samples.csv").write_text(
-        "Category,dataset_version\nresident,9.9.9\n",
         encoding="utf-8",
     )
 
@@ -1793,16 +1780,12 @@ def test_explicit_relative_metadata_paths_remain_cwd_relative(
     repo_csv_dir = repo_path / "output" / "csv"
     repo_csv_dir.mkdir(parents=True)
     (repo_csv_dir / "testing_60s_samples.metadata.json").write_text(
-        '{"dataset_version":"8.8.8"}',
+        '{"git_tag":"TestingDataset.v8.8.8"}',
         encoding="utf-8",
     )
 
     (tmp_path / "explicit-metadata.json").write_text(
-        '{"dataset_version":"5.6.7","git_tag":"TestingDataset.v5.6.7"}',
-        encoding="utf-8",
-    )
-    (tmp_path / "explicit-manifest.csv").write_text(
-        "Category,dataset_version\nresident,5.6.7\n",
+        '{"git_tag":"TestingDataset.v5.6.7"}',
         encoding="utf-8",
     )
     monkeypatch.setattr(
@@ -1815,8 +1798,6 @@ def test_explicit_relative_metadata_paths_remain_cwd_relative(
         str(wav_dir),
         "--dataset-metadata",
         "explicit-metadata.json",
-        "--dataset-manifest",
-        "explicit-manifest.csv",
         "--models",
         "podsai",
         "--max-samples",

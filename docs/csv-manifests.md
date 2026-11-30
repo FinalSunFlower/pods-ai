@@ -23,12 +23,11 @@ The columns are as follows:
 The first three fields identify the audio window; scripts also use URI, Description, and Notes
 for validation, matching, and processing decisions.
 
-The testing manifest may optionally include `dataset_version` and `git_tag`
-columns. A JSON sidecar at `output/csv/testing_60s_samples.metadata.json` is the
-recommended place for these dataset-level values. Version values use semantic
-`MAJOR.MINOR.PATCH` form; the Git tag convention is
-`TestingDataset.vMAJOR.MINOR.PATCH`, attached to the commit that contains that
-dataset. These fields are optional, so existing CSVs remain valid. Other
-columns, including legacy metadata columns, are ignored by the version reader.
-See [compare-models.md](compare-models.md) for details.
+CSV manifests contain sample rows only; they do not declare a dataset version
+or Git tag. Dataset version metadata belongs in the JSON sidecar at
+`output/csv/testing_60s_samples.metadata.json`. A sidecar contains a single
+`git_tag` in `TestingDataset.vMAJOR.MINOR.PATCH` form, from which the evaluator
+derives `dataset_version` as `vMAJOR.MINOR.PATCH`; optional source fields such
+as `source_id`, `site`, and `hydrophone` are ignored for versioning. See
+[compare-models.md](compare-models.md) for details.
 

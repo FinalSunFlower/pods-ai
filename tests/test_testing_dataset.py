@@ -11,204 +11,101 @@ import pytest
 from testing_dataset import load_testing_dataset_metadata
 
 
-def test_loads_semver_from_json(tmp_path):
-    """Normalize a JSON dataset version while leaving an omitted tag unset."""
-    metadata_path = tmp_path / "dataset.json"
-    metadata_path.write_text(
-        json.dumps(
-            {
-                "dataset_version": "1.2.3",
-            }
-        ),
-        encoding="utf-8",
-    )
+def _write_sidecar(tmp_path, value):
+    """Write a JSON sidecar and return its path."""
+    path = tmp_path / "dataset.json"
+    path.write_text(json.dumps(value), encoding="utf-8")
+    return path
 
+
+def test_sidecar_git_tag_derives_dataset_version(tmp_path):
+    """Derive the normalized version from the sole version field."""
     metadata = load_testing_dataset_metadata(
-        metadata_path=metadata_path,
+        metadata_path=_write_sidecar(tmp_path, {"git_tag": "TestingDataset.v1.0.0"}),
         allow_head_tag=False,
     )
 
-    assert metadata.dataset_version == "v1.2.3"
-    assert metadata.git_tag is None
+    assert metadata.git_tag == "TestingDataset.v1.0.0"
+    assert metadata.dataset_version == "v1.0.0"
     assert metadata.warnings == ()
 
 
-def test_tag_only_derives_normalized_dataset_version(tmp_path):
-    """Infer the normalized dataset version from a JSON tag alone."""
-    metadata_path = tmp_path / "dataset.json"
-    metadata_path.write_text(
-        json.dumps({"git_tag": "TestingDataset.v1.2.3"}),
-        encoding="utf-8",
-    )
-
+def test_sidecar_accepts_non_version_source_metadata(tmp_path):
+    """Allow source metadata without treating it as a version declaration."""
     metadata = load_testing_dataset_metadata(
-        metadata_path=metadata_path,
-        allow_head_tag=False,
-    )
-
-    assert metadata.dataset_version == "v1.2.3"
-    assert metadata.git_tag == "TestingDataset.v1.2.3"
-    assert metadata.warnings == ()
-
-
-def test_matching_json_version_and_tag_are_accepted(tmp_path):
-    """Accept an explicitly matching JSON dataset version and tag."""
-    metadata_path = tmp_path / "dataset.json"
-    metadata_path.write_text(
-        json.dumps(
+        metadata_path=_write_sidecar(
+            tmp_path,
             {
-                "dataset_version": "1.2.3",
                 "git_tag": "TestingDataset.v1.2.3",
-            }
+                "source_id": "orcasite:rpi_orcasound_lab:2025-01-01T00:00:00Z",
+                "site": "orcasound_lab",
+                "hydrophone": "rpi_orcasound_lab",
+            },
         ),
-        encoding="utf-8",
-    )
-
-    metadata = load_testing_dataset_metadata(
-        metadata_path=metadata_path,
         allow_head_tag=False,
     )
 
     assert metadata.dataset_version == "v1.2.3"
     assert metadata.git_tag == "TestingDataset.v1.2.3"
-    assert metadata.warnings == ()
 
 
-@pytest.mark.parametrize("version", ["1", "1.2", "01.2.3", "v1.02.3", "latest"])
-def test_invalid_json_version_falls_back_without_raising(tmp_path, version):
-    """Ignore malformed JSON version declarations without raising."""
-    metadata_path = tmp_path / "dataset.json"
-    metadata_path.write_text(json.dumps({"version": version}), encoding="utf-8")
-
-    metadata = load_testing_dataset_metadata(
-        metadata_path=metadata_path,
-        allow_head_tag=False,
-    )
-
-    assert metadata.dataset_version == "unversioned"
-    assert any("invalid dataset version" in warning for warning in metadata.warnings)
-
-
-def test_version_alias_is_used_when_preferred_field_is_invalid(tmp_path):
-    """Use the legacy JSON version alias when dataset_version is invalid."""
-    metadata_path = tmp_path / "dataset.json"
-    metadata_path.write_text(
-        json.dumps({"dataset_version": "latest", "version": "1.2.3"}),
-        encoding="utf-8",
-    )
-
-    metadata = load_testing_dataset_metadata(
-        metadata_path=metadata_path,
-        allow_head_tag=False,
-    )
-
-    assert metadata.dataset_version == "v1.2.3"
-    assert any("invalid dataset version" in warning for warning in metadata.warnings)
-
-
-def test_reads_dataset_version_column_from_csv(tmp_path):
-    """Read the dataset-level version column from a legacy CSV manifest."""
-    manifest_path = tmp_path / "testing.csv"
-    manifest_path.write_text(
-        "Category,NodeName,StartTimestamp,dataset_version\n"
-        "resident,rpi_orcasound_lab,2026_01_02_03_04_05_PST,2.1.0\n"
-        "transient,rpi_mast_center,2026_01_03_03_04_05_PST,2.1.0\n",
-        encoding="utf-8",
-    )
-
-    metadata = load_testing_dataset_metadata(
-        manifest_path=manifest_path,
-        allow_head_tag=False,
-    )
-
-    assert metadata.dataset_version == "v2.1.0"
-
-
-def test_manifest_normalizes_and_deduplicates_version_prefixes(tmp_path):
-    """Treat unprefixed, lowercase, and uppercase versions as equivalent."""
-    manifest_path = tmp_path / "testing.csv"
-    manifest_path.write_text(
-        "Category,dataset_version\nresident,1.2.3\ntransient,v1.2.3\nhumpback,V1.2.3\n",
-        encoding="utf-8",
-    )
-
-    metadata = load_testing_dataset_metadata(
-        manifest_path=manifest_path,
-        allow_head_tag=False,
-    )
-
-    assert metadata.dataset_version == "v1.2.3"
-    assert metadata.warnings == ()
-
-
-def test_manifest_rejects_distinct_normalized_versions(tmp_path):
-    """Reject a manifest that declares more than one normalized version."""
-    manifest_path = tmp_path / "testing.csv"
-    manifest_path.write_text(
-        "Category,dataset_version\nresident,1.2.3\ntransient,1.2.4\n",
-        encoding="utf-8",
-    )
-
-    with pytest.raises(ValueError, match="inconsistent dataset_version"):
+def test_sidecar_requires_git_tag(tmp_path):
+    """Reject a present sidecar that omits the required tag."""
+    with pytest.raises(ValueError, match="valid 'git_tag'"):
         load_testing_dataset_metadata(
-            manifest_path=manifest_path,
+            metadata_path=_write_sidecar(tmp_path, {"source_id": "sample"}),
             allow_head_tag=False,
         )
 
 
-def test_manifest_rejects_repeated_version_prefix(tmp_path):
-    """Reject a repeated version prefix instead of stripping it twice."""
-    manifest_path = tmp_path / "testing.csv"
-    manifest_path.write_text(
-        "Category,dataset_version\nresident,vv1.2.3\n",
-        encoding="utf-8",
-    )
-
-    metadata = load_testing_dataset_metadata(
-        manifest_path=manifest_path,
-        allow_head_tag=False,
-    )
-
-    assert metadata.dataset_version == "unversioned"
-    assert any(
-        "invalid dataset version 'vv1.2.3'" in warning for warning in metadata.warnings
-    )
+@pytest.mark.parametrize(
+    "value",
+    ["TestingDataset.v1.2", "TestingDataset.v1.2.3-beta", "not-a-tag", 42, None],
+)
+def test_sidecar_rejects_invalid_git_tag(tmp_path, value):
+    """Reject tags outside the TestingDataset.vMAJOR.MINOR.PATCH format."""
+    with pytest.raises(ValueError, match="invalid dataset git_tag"):
+        load_testing_dataset_metadata(
+            metadata_path=_write_sidecar(tmp_path, {"git_tag": value}),
+            allow_head_tag=False,
+        )
 
 
-def test_invalid_utf8_json_metadata_is_nonfatal(tmp_path):
-    """Report invalid UTF-8 in JSON metadata without raising."""
-    metadata_path = tmp_path / "dataset.json"
-    metadata_path.write_bytes(b'{"dataset_version":"\xff"}')
-
-    metadata = load_testing_dataset_metadata(
-        metadata_path=metadata_path,
-        allow_head_tag=False,
-    )
-
-    assert metadata.dataset_version == "unversioned"
-    assert any(
-        "could not read dataset metadata" in warning for warning in metadata.warnings
-    )
+@pytest.mark.parametrize("field", ["dataset_version", "version", "manifest_tag"])
+def test_sidecar_rejects_unsupported_version_fields(tmp_path, field):
+    """Reject legacy or unknown fields instead of accepting duplicate inputs."""
+    with pytest.raises(ValueError, match="unsupported dataset metadata field"):
+        load_testing_dataset_metadata(
+            metadata_path=_write_sidecar(
+                tmp_path, {field: "v1.0.0", "git_tag": "TestingDataset.v1.0.0"}
+            ),
+            allow_head_tag=False,
+        )
 
 
-def test_invalid_utf8_csv_manifest_is_nonfatal(tmp_path):
-    """Report invalid UTF-8 in a CSV manifest without raising."""
-    manifest_path = tmp_path / "testing.csv"
-    manifest_path.write_bytes(b"Category\n\xff\n")
+def test_sidecar_rejects_unknown_fields(tmp_path):
+    """Reject arbitrary sidecar fields so the schema remains explicit."""
+    with pytest.raises(ValueError, match="unsupported dataset metadata field"):
+        load_testing_dataset_metadata(
+            metadata_path=_write_sidecar(
+                tmp_path,
+                {"git_tag": "TestingDataset.v1.0.0", "unexpected": True},
+            ),
+            allow_head_tag=False,
+        )
 
-    metadata = load_testing_dataset_metadata(
-        manifest_path=manifest_path,
-        allow_head_tag=False,
-    )
 
-    assert metadata.dataset_version == "unversioned"
-    assert any(
-        "could not read dataset manifest" in warning for warning in metadata.warnings
-    )
+def test_malformed_sidecar_raises_value_error(tmp_path):
+    """Report malformed JSON as a clear value error."""
+    path = tmp_path / "dataset.json"
+    path.write_text("not json", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="could not read dataset metadata"):
+        load_testing_dataset_metadata(metadata_path=path, allow_head_tag=False)
 
 
 def test_tag_at_checked_out_commit_supplies_version(tmp_path, monkeypatch):
-    """Infer the dataset version from a unique tag attached to repository HEAD."""
+    """Use a unique valid dataset tag attached to repository HEAD."""
 
     def fake_run(command, **kwargs):
         """Return a synthetic tag listing for the checked-out commit."""
@@ -225,168 +122,62 @@ def test_tag_at_checked_out_commit_supplies_version(tmp_path, monkeypatch):
     assert metadata.git_tag == "TestingDataset.v3.4.5"
 
 
-def test_sidecar_rejects_inconsistent_version_and_tag(tmp_path):
-    """Raise when a JSON version disagrees with its dataset tag."""
-    metadata_path = tmp_path / "dataset.json"
-    metadata_path.write_text(
-        json.dumps(
-            {
-                "dataset_version": "1.0.0",
-                "git_tag": "TestingDataset.v2.0.0",
-            }
-        ),
-        encoding="utf-8",
-    )
+def test_head_tag_fallback_is_unversioned_when_no_matching_tag(tmp_path, monkeypatch):
+    """Fall back to unversioned when HEAD has no matching dataset tag."""
 
-    with pytest.raises(ValueError, match="does not match git_tag"):
-        load_testing_dataset_metadata(
-            metadata_path=metadata_path,
-            allow_head_tag=False,
+    def fake_run(command, **kwargs):
+        """Return only unrelated tags for the checked-out commit."""
+        return subprocess.CompletedProcess(command, 0, stdout="v1.0.0\n", stderr="")
+
+    monkeypatch.setattr("testing_dataset.subprocess.run", fake_run)
+
+    metadata = load_testing_dataset_metadata(repo_path=tmp_path)
+
+    assert metadata.dataset_version == "unversioned"
+    assert metadata.git_tag is None
+
+
+def test_multiple_head_dataset_tags_fall_back_to_unversioned(tmp_path, monkeypatch):
+    """Avoid choosing arbitrarily when HEAD has multiple dataset tags."""
+
+    def fake_run(command, **kwargs):
+        """Return two valid dataset tags for the checked-out commit."""
+        return subprocess.CompletedProcess(
+            command,
+            0,
+            stdout="TestingDataset.v1.0.0\nTestingDataset.v2.0.0\n",
+            stderr="",
         )
 
+    monkeypatch.setattr("testing_dataset.subprocess.run", fake_run)
 
-def test_invalid_sidecar_version_with_valid_tag_raises(tmp_path):
-    """Reject an invalid explicit version when a valid tag is also declared."""
-    metadata_path = tmp_path / "dataset.json"
-    metadata_path.write_text(
-        json.dumps(
-            {
-                "dataset_version": "latest",
-                "git_tag": "TestingDataset.v1.2.3",
-            }
-        ),
-        encoding="utf-8",
-    )
+    metadata = load_testing_dataset_metadata(repo_path=tmp_path)
 
-    with pytest.raises(ValueError, match="invalid dataset_version"):
-        load_testing_dataset_metadata(
-            metadata_path=metadata_path,
-            allow_head_tag=False,
-        )
+    assert metadata.dataset_version == "unversioned"
+    assert metadata.git_tag is None
 
 
-def test_sidecar_version_conflicting_with_manifest_tag_raises(tmp_path):
-    """Reject a manifest tag that conflicts with the JSON dataset version."""
-    metadata_path = tmp_path / "dataset.json"
-    metadata_path.write_text(json.dumps({"dataset_version": "2.0.0"}), encoding="utf-8")
-    manifest_path = tmp_path / "testing.csv"
-    manifest_path.write_text(
-        "Category,git_tag\nresident,TestingDataset.v1.0.0\n",
-        encoding="utf-8",
-    )
+def test_head_tag_is_not_used_when_disabled(tmp_path, monkeypatch):
+    """Keep custom datasets unversioned when HEAD fallback is disabled."""
 
-    with pytest.raises(ValueError, match="does not match git_tag"):
-        load_testing_dataset_metadata(
-            metadata_path=metadata_path,
-            manifest_path=manifest_path,
-            allow_head_tag=False,
-        )
+    def fail_if_called(*args, **kwargs):
+        """Fail if HEAD probing is attempted."""
+        raise AssertionError("HEAD tag lookup should be disabled")
+
+    monkeypatch.setattr("testing_dataset.subprocess.run", fail_if_called)
+
+    metadata = load_testing_dataset_metadata(repo_path=tmp_path, allow_head_tag=False)
+
+    assert metadata.dataset_version == "unversioned"
+    assert metadata.git_tag is None
 
 
-def test_sidecar_version_conflicting_with_manifest_version_raises(tmp_path):
-    """Reject conflicting JSON and CSV dataset version declarations."""
-    metadata_path = tmp_path / "dataset.json"
-    metadata_path.write_text(
-        json.dumps({"dataset_version": "2.0.0"}),
-        encoding="utf-8",
-    )
-    manifest_path = tmp_path / "testing.csv"
-    manifest_path.write_text(
-        "Category,dataset_version\nresident,1.0.0\n",
-        encoding="utf-8",
-    )
-
-    with pytest.raises(ValueError, match="inconsistent dataset_version"):
-        load_testing_dataset_metadata(
-            metadata_path=metadata_path,
-            manifest_path=manifest_path,
-            allow_head_tag=False,
-        )
-
-
-def test_invalid_sidecar_tag_falls_back_to_manifest_tag(tmp_path):
-    """Fall back to a valid manifest tag when the sidecar tag is malformed."""
-    metadata_path = tmp_path / "dataset.json"
-    metadata_path.write_text(
-        json.dumps({"git_tag": "not-a-testing-dataset-tag"}),
-        encoding="utf-8",
-    )
-    manifest_path = tmp_path / "testing.csv"
-    manifest_path.write_text(
-        "Category,git_tag\nresident,TestingDataset.v1.2.3\n",
-        encoding="utf-8",
-    )
-
-    metadata = load_testing_dataset_metadata(
-        metadata_path=metadata_path,
-        manifest_path=manifest_path,
-        allow_head_tag=False,
-    )
-
-    assert metadata.dataset_version == "v1.2.3"
-    assert metadata.git_tag == "TestingDataset.v1.2.3"
-    assert any(
-        "ignoring invalid dataset git_tag" in warning for warning in metadata.warnings
-    )
-
-
-def test_conflicting_sidecar_and_manifest_tags_raise(tmp_path):
-    """Reject different valid dataset tags instead of silently choosing one."""
-    metadata_path = tmp_path / "dataset.json"
-    metadata_path.write_text(
-        json.dumps({"git_tag": "TestingDataset.v2.0.0"}),
-        encoding="utf-8",
-    )
-    manifest_path = tmp_path / "testing.csv"
-    manifest_path.write_text(
-        "Category,git_tag\nresident,TestingDataset.v1.0.0\n",
-        encoding="utf-8",
-    )
-
-    with pytest.raises(ValueError, match="inconsistent dataset git_tag"):
-        load_testing_dataset_metadata(
-            metadata_path=metadata_path,
-            manifest_path=manifest_path,
-            allow_head_tag=False,
-        )
-
-
-def test_legacy_dataset_without_metadata_is_unversioned(tmp_path):
-    """Keep datasets without version metadata usable and unversioned."""
+def test_missing_sidecar_falls_back_to_unversioned_without_head_tag(tmp_path):
+    """A missing sidecar remains a valid unversioned dataset."""
     metadata = load_testing_dataset_metadata(
         metadata_path=tmp_path / "missing.json",
-        manifest_path=tmp_path / "legacy.csv",
         allow_head_tag=False,
     )
 
     assert metadata.dataset_version == "unversioned"
-    assert metadata.warnings == ()
-
-
-def test_invalid_metadata_file_is_nonfatal(tmp_path):
-    """Report malformed JSON metadata without failing the dataset load."""
-    metadata_path = tmp_path / "dataset.json"
-    metadata_path.write_text("not json", encoding="utf-8")
-
-    metadata = load_testing_dataset_metadata(
-        metadata_path=metadata_path,
-        allow_head_tag=False,
-    )
-
-    assert metadata.dataset_version == "unversioned"
-    assert any(
-        "could not read dataset metadata" in warning for warning in metadata.warnings
-    )
-
-
-def test_malformed_manifest_is_nonfatal(tmp_path):
-    """Report a malformed CSV manifest without raising."""
-    manifest_path = tmp_path / "testing.csv"
-    manifest_path.write_text('"unterminated quote', encoding="utf-8")
-
-    metadata = load_testing_dataset_metadata(
-        manifest_path=manifest_path,
-        allow_head_tag=False,
-    )
-
-    assert metadata.dataset_version == "unversioned"
+    assert metadata.git_tag is None

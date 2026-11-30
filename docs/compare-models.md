@@ -20,8 +20,7 @@ python src/compare_models.py [options]
 | Option | Description |
 | --- | --- |
 | `--wav-dir PATH` | Root directory of category subdirectories. Default: `output/testing-wav`. |
-| `--dataset-metadata JSON_PATH` | Optional JSON sidecar. The default test set looks for `output/csv/testing_60s_samples.metadata.json` under the source repository; custom WAV directories look for `dataset.json` inside the WAV directory. Relative explicit paths are resolved from the current working directory. |
-| `--dataset-manifest CSV_PATH` | Optional CSV manifest to read `dataset_version` and `git_tag` columns from. The default test set uses `output/csv/testing_60s_samples.csv` under the source repository. Relative explicit paths are resolved from the current working directory. |
+| `--dataset-metadata JSON_PATH` | Optional JSON sidecar containing `git_tag`. The default test set looks for `output/csv/testing_60s_samples.metadata.json` under the source repository; custom WAV directories look for `dataset.json` inside the WAV directory. Relative explicit paths are resolved from the current working directory. |
 | `--models MODEL_LIST` | Comma-separated built-in names. Include `custom` to evaluate the custom PODS-AI model. Default: `orcahello,oldpodsai,podsai`. |
 | `--custom-model-path PATH_OR_HF_ID` | Local custom model file/directory, PODS-AI-compatible ONNX file, or Hugging Face repository ID. Required when `custom` is in `--models`; supplying it without `custom` adds `custom` automatically. |
 | `--custom-model-revision REVISION` | Optional revision for a custom Hugging Face model. Ignored for local paths. |
@@ -47,27 +46,21 @@ categories include `other`, `abiotic`, `water`, `vessel`, `jingle`, `human`,
 and `bird`.
 
 Each run prints `dataset_version` in its log and comparison summary. The
-default is `unversioned`, so older datasets and manifests continue to run
-without changes. A JSON sidecar may declare `dataset_version` (or the legacy
-`version` alias) and `git_tag`. CSV manifests may declare `dataset_version` and
-`git_tag`; unrelated and legacy metadata columns are ignored.
+version source is unambiguous: a present JSON sidecar must contain a valid
+`git_tag`, otherwise an exact `TestingDataset.vMAJOR.MINOR.PATCH` tag on the
+checked-out repository `HEAD` is used when the WAV directory is the repository
+test set. If neither source exists, the result is `unversioned` with no tag.
+CSV manifests are sample lists only and never declare dataset versions.
 
-Use semantic versions in `MAJOR.MINOR.PATCH` form (optionally prefixed with
-`v`). To bind a dataset version to a repository commit, create an annotated
-Git tag named `TestingDataset.vMAJOR.MINOR.PATCH` on the commit containing
-that dataset. For example, `TestingDataset.v1.0.0` identifies the commit
-containing version `v1.0.0`. When both `dataset_version` and `git_tag` are
-declared, their normalized versions must match or evaluation raises
-`ValueError`. Either value may be supplied alone; a tag implies its version.
-An exact dataset tag at the checked-out commit is also detected automatically
-when neither is declared. Content hashes are not part of the dataset version
-identifier.
+Use the exact `TestingDataset.vMAJOR.MINOR.PATCH` tag form. The sidecar tag
+automatically exposes the corresponding `vMAJOR.MINOR.PATCH` value as
+`dataset_version`. Optional source metadata fields such as `source_id`, `site`,
+and `hydrophone` do not affect version resolution.
 
 Example sidecar:
 
 ```json
 {
-  "dataset_version": "v1.0.0",
   "git_tag": "TestingDataset.v1.0.0"
 }
 ```
