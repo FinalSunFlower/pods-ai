@@ -20,7 +20,7 @@ python src/compare_models.py [options]
 | Option | Description |
 | --- | --- |
 | `--wav-dir PATH` | Root directory of category subdirectories. Default: `output/testing-wav`. |
-| `--dataset-metadata JSON_PATH` | Optional JSON sidecar containing `git_tag`. The default test set looks for `output/csv/testing_60s_samples.metadata.json` under the source repository; custom WAV directories look for `dataset.json` inside the WAV directory. Relative explicit paths are resolved from the current working directory. |
+| `--dataset-metadata JSON_PATH` | Optional JSON sidecar containing `git_tag`. The default test set looks for `output/csv/testing_60s_samples.metadata.json` under the source repository; custom WAV directories look for `dataset.metadata.json` inside the WAV directory. Relative explicit paths are resolved from the current working directory. |
 | `--models MODEL_LIST` | Comma-separated built-in names. Include `custom` to evaluate the custom PODS-AI model. Default: `orcahello,oldpodsai,podsai`. |
 | `--custom-model-path PATH_OR_HF_ID` | Local custom model file/directory, PODS-AI-compatible ONNX file, or Hugging Face repository ID. Required when `custom` is in `--models`; supplying it without `custom` adds `custom` automatically. |
 | `--custom-model-revision REVISION` | Optional revision for a custom Hugging Face model. Ignored for local paths. |

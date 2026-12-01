@@ -18,6 +18,7 @@ _DATASET_TAG = re.compile(
     r")$"
 )
 _ALLOWED_SIDECAR_FIELDS = {"git_tag"}
+DEFAULT_DATASET_METADATA_FILENAME = "dataset.metadata.json"
 
 
 @dataclass(frozen=True)

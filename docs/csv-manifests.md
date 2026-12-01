@@ -23,10 +23,11 @@ The columns are as follows:
 The first three fields identify the audio window; scripts also use URI, Description, and Notes
 for validation, matching, and processing decisions.
 
-CSV manifests contain sample rows only; they do not declare a dataset version
-or Git tag. Dataset version metadata belongs in the JSON sidecar at
+Dataset version metadata can be placed in the JSON sidecar at
 `output/csv/testing_60s_samples.metadata.json`. A sidecar contains a single
 `git_tag` in `TestingDataset.vMAJOR.MINOR.PATCH` form, from which the evaluator
-derives `dataset_version` as `vMAJOR.MINOR.PATCH`. See
+derives `dataset_version` as `vMAJOR.MINOR.PATCH`, where MAJOR, MINOR, and PATCH
+are as defined by [Semantic Versioning 2.0](https://semver.org/). The PODS-AI
+training dataset does not use a dataset version. See
 [compare-models.md](compare-models.md) for details.
 

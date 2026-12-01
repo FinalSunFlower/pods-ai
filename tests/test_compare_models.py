@@ -1638,7 +1638,7 @@ def test_main_logs_dataset_version_and_tag(tmp_path, capsys):
 
     wav_dir = tmp_path / "testing-wav"
     _make_wav(wav_dir, "resident")
-    metadata_path = tmp_path / "dataset.json"
+    metadata_path = tmp_path / "dataset.metadata.json"
     metadata_path.write_text(
         '{"git_tag":"TestingDataset.v4.5.6"}',
         encoding="utf-8",
@@ -1664,7 +1664,7 @@ def test_main_rejects_sidecar_with_extra_field_before_loading_model(tmp_path, ca
 
     wav_dir = tmp_path / "testing-wav"
     _make_wav(wav_dir, "resident")
-    metadata_path = tmp_path / "dataset.json"
+    metadata_path = tmp_path / "dataset.metadata.json"
     metadata_path.write_text(
         '{"git_tag":"TestingDataset.v4.5.6","unexpected":true}',
         encoding="utf-8",
@@ -1706,6 +1706,30 @@ def test_main_legacy_dataset_reports_unversioned_without_failing(tmp_path, capsy
 
     output = capsys.readouterr().out
     assert output.count("dataset_version: unversioned") == 2
+
+
+def test_custom_wav_dir_loads_default_metadata_sidecar(tmp_path, capsys):
+    """Use the standard metadata filename for custom WAV directories."""
+    from compare_models import ModelResult, main
+
+    wav_dir = tmp_path / "custom-testing-wav"
+    _make_wav(wav_dir, "resident")
+    (wav_dir / "dataset.metadata.json").write_text(
+        '{"git_tag":"TestingDataset.v6.7.8"}',
+        encoding="utf-8",
+    )
+    args = ["compare_models.py", "--wav-dir", str(wav_dir), "--models", "podsai"]
+
+    with (
+        patch.object(sys, "argv", args),
+        patch("compare_models.get_model_inference", return_value=object()),
+        patch("compare_models.evaluate_model", return_value=ModelResult("podsai")),
+    ):
+        assert main() == 0
+
+    output = capsys.readouterr().out
+    assert output.count("dataset_version: v6.7.8") == 2
+    assert output.count("dataset_git_tag: TestingDataset.v6.7.8") == 2
 
 
 def test_custom_wav_dir_does_not_inherit_repository_head_tag(tmp_path, capsys):

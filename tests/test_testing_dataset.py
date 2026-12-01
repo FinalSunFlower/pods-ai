@@ -13,7 +13,7 @@ from testing_dataset import load_testing_dataset_metadata
 
 def _write_sidecar(tmp_path, value):
     """Write a JSON sidecar and return its path."""
-    path = tmp_path / "dataset.json"
+    path = tmp_path / "dataset.metadata.json"
     path.write_text(json.dumps(value), encoding="utf-8")
     return path
 
@@ -78,7 +78,7 @@ def test_sidecar_rejects_unknown_fields(tmp_path):
 
 def test_malformed_sidecar_raises_value_error(tmp_path):
     """Report malformed JSON as a clear value error."""
-    path = tmp_path / "dataset.json"
+    path = tmp_path / "dataset.metadata.json"
     path.write_text("not json", encoding="utf-8")
 
     with pytest.raises(ValueError, match="could not read dataset metadata"):

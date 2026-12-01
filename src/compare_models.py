@@ -37,7 +37,11 @@ from model_revisions import (
     PODSAI_WAV2VEC2_MODEL_REVISION,
 )
 from run_inference import run_inference
-from testing_dataset import TestingDatasetMetadata, load_testing_dataset_metadata
+from testing_dataset import (
+    DEFAULT_DATASET_METADATA_FILENAME,
+    TestingDatasetMetadata,
+    load_testing_dataset_metadata,
+)
 
 RESIDENT_LABEL = "resident"
 ABIOTIC_LABELS = {"abiotic", "water", "vessel", "jingle"}
@@ -915,7 +919,7 @@ def main() -> int:
         if args.dataset_metadata
         else repo_path / "output" / "csv" / "testing_60s_samples.metadata.json"
         if uses_default_wav_dir
-        else wav_dir / "dataset.json"
+        else wav_dir / DEFAULT_DATASET_METADATA_FILENAME
     )
     try:
         dataset_metadata = load_testing_dataset_metadata(
