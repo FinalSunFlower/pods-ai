@@ -139,8 +139,13 @@ def build_cosmosdb_metadata(
     model_id: str,
     id2label: Optional[dict[int, str]] = None,
     negative_labels: Optional[set[str]] = None,
+    fallback_name: Optional[str] = None,
 ) -> dict[str, Any]:
-    """Build a CosmosDB metadata document for PODS-AI multiclass output."""
+    """Build a CosmosDB metadata document for PODS-AI multiclass output.
+
+    When the Orcasound feeds data has no entry for source_guid, the location
+    name is fallback_name if given, otherwise source_guid.
+    """
     prediction_list = build_prediction_list(
         result,
         id2label=id2label,
@@ -151,7 +156,7 @@ def build_cosmosdb_metadata(
         source_guid,
         {
             "id": source_guid,
-            "name": source_guid,
+            "name": fallback_name or source_guid,
             "longitude": None,
             "latitude": None,
         },
@@ -313,6 +318,7 @@ def upload_detection_to_azure(
     logger: logging.Logger,
     id2label: Optional[dict[int, str]] = None,
     negative_labels: Optional[set[str]] = None,
+    hydrophone_name: Optional[str] = None,
 ) -> tuple[str, str, str]:
     """Upload detection assets and metadata for a positive multiclass detection."""
 
@@ -356,6 +362,7 @@ def upload_detection_to_azure(
         model_id,
         id2label=id2label,
         negative_labels=negative_labels,
+        fallback_name=hydrophone_name,
     )
     database = cosmos_client.get_database_client(COSMOSDB_DATABASE_NAME)
     container = database.get_container_client(COSMOSDB_CONTAINER_NAME)
@@ -444,6 +451,7 @@ def _process_clip(
                 cosmos_client,
                 logger,
                 id2label=id2label,
+                hydrophone_name=orch_config.get("hls_hydrophone_name"),
             )
 
     if orch_config["delete_local_wavs"]:

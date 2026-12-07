@@ -268,6 +268,89 @@ def test_build_cosmosdb_metadata_tags_include_all_positive_predictions() -> None
     assert metadata["tags"] == "srkw"
 
 
+def _build_location(source_guid: str, fallback_name: str | None = None) -> dict:
+    """Return the location field of minimal metadata for the given source."""
+    result = {
+        "local_predictions": [],
+        "local_confidences": [],
+        "global_confidence": 0.9,
+        "global_prediction_label": "resident",
+    }
+    metadata = orchestrator.build_cosmosdb_metadata(
+        audio_uri="audio-uri",
+        image_uri="image-uri",
+        result=result,
+        timestamp_in_iso="2026-01-01T00:00:00Z",
+        source_guid=source_guid,
+        model_id="podsai-model",
+        fallback_name=fallback_name,
+    )
+    return metadata["location"]
+
+
+def test_build_cosmosdb_metadata_uses_fallback_name_without_feed_entry() -> None:
+    """The configured name should be used when the feeds data lacks the source."""
+    with patch.object(orchestrator, "source_guid_to_location", {}):
+        location = _build_location("rpi_bush_point", fallback_name="Bush Point")
+
+    assert location == {
+        "id": "rpi_bush_point",
+        "name": "Bush Point",
+        "longitude": None,
+        "latitude": None,
+    }
+
+
+def test_build_cosmosdb_metadata_prefers_feed_name_over_fallback() -> None:
+    """The name from the feeds API should win over the configured name."""
+    feed_location = {
+        "id": "rpi_bush_point",
+        "name": "Bush Point (feed)",
+        "longitude": -122.6040035,
+        "latitude": 48.0336664,
+    }
+    with patch.object(
+        orchestrator, "source_guid_to_location", {"rpi_bush_point": feed_location}
+    ):
+        location = _build_location("rpi_bush_point", fallback_name="Bush Point")
+
+    assert location == feed_location
+
+
+def test_build_cosmosdb_metadata_without_fallback_name_uses_id() -> None:
+    """Without a configured name or feed entry, the name should be the ID."""
+    with patch.object(orchestrator, "source_guid_to_location", {}):
+        location = _build_location("rpi_bush_point")
+
+    assert location["id"] == "rpi_bush_point"
+    assert location["name"] == "rpi_bush_point"
+    assert location["longitude"] is None
+    assert location["latitude"] is None
+
+
+def test_process_clip_passes_configured_hydrophone_name() -> None:
+    """The configured hydrophone name should be passed to the Azure upload."""
+    model = Mock()
+    model.predict.return_value = {
+        "global_prediction_label": "resident", "global_confidence": 0.9,
+        "local_predictions": [],
+    }
+    config = {
+        "hls_hydrophone_id": "rpi_bush_point",
+        "hls_hydrophone_name": "Bush Point",
+        "delete_local_wavs": False,
+        "upload_to_azure": True,
+    }
+    visualizer = Mock()
+    visualizer.write_spectrogram.return_value = "clip.png"
+    with patch.dict("sys.modules", {"spectrogram_visualizer": visualizer}), \
+         patch.object(orchestrator, "upload_detection_to_azure") as upload:
+        orchestrator._process_clip(
+            "clip.wav", "2025_01_15_12_00_00", model, config, None, None, Mock(), "model"
+        )
+    assert upload.call_args.kwargs["hydrophone_name"] == "Bush Point"
+
+
 def test_upload_detection_to_azure_skips_existing_blobs(tmp_path) -> None:
     """BlobAlreadyExists upload races should be treated as skip/no-op."""
     clip_path = tmp_path / "existing.wav"

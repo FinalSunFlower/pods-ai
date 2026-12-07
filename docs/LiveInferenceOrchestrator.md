@@ -43,6 +43,11 @@ namespace.  The `LiveInferenceSystem/deploy/` directory contains the Kubernetes 
 - `<location>.yaml` — deployment spec
 - `<location>-configmap.yaml` — hydrophone-specific orchestrator configuration
 
+Each configmap sets `hls_hydrophone_id` (the Orcasound node name) and `hls_hydrophone_name` (the
+location's display name).  Detection metadata normally takes the location name and coordinates
+from the Orcasound feeds API; if that API is unavailable, `hls_hydrophone_name` is used as the
+name instead of the raw ID.
+
 To release a new container image, push a tag of the form `LiveInferenceSystem.v#.#.#`.
 This triggers the `LiveInferenceSystem-deploy` workflow, which builds the image and pushes it to
 `orcaconservancycr.azurecr.io/pods-ai-live-inference-system`.
