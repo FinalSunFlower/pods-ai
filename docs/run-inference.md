@@ -7,8 +7,12 @@ For PODS-AI models:
 
 - For a whale-class winner, `global_confidence` is the average whale-call likelihood across windows predicted as that class.
 - For a negative/background winner, `global_confidence` is the average model probability for that class across all windows.
-- `per_class_probabilities` reports the average whale-call likelihood
-(`local_confidence`) for windows predicted as each class.
+- `per_class_probabilities`: A mapping of class labels to average confidence scores. For PODS-AI, 
+  the averaging behavior depends on the aggregation strategy:
+  - `default`: Averages whale-call likelihood over windows locally predicted as each class.
+  - `mean_thresholded`: Averages whale-call likelihood over windows whose raw probability for the corresponding class meets the segment threshold.
+  - `mean_top_k`: Averages whale-call likelihood over the windows with the highest raw probabilities for the corresponding class, up to `mean_top_k` windows.
+
 - Whale-likelihood values are diagnostic statistics and should not be interpreted
 as class probabilities.
 

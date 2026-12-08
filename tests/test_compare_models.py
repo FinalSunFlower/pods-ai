@@ -1398,6 +1398,270 @@ class TestMainCLI:
             model_revision=None,
         )
 
+    @pytest.mark.parametrize(
+        ("variant", "expected_name", "expected_config"),
+        [
+            (
+                None,
+                "default",
+                {},
+            ),
+            (
+                "default",
+                "default",
+                {},
+            ),
+            (
+                "thresholded=mean_thresholded",
+                "thresholded",
+                {
+                    "aggregation_strategy": "mean_thresholded",
+                },
+            ),
+            (
+                "top3=mean_top_k:3",
+                "top3",
+                {
+                    "aggregation_strategy": "mean_top_k",
+                    "mean_top_k": 3,
+                },
+            ),
+        ],
+    )
+    def test_podsai_variant_config(
+        self, tmp_path, variant, expected_name, expected_config
+    ):
+        """main() passes aggregation settings to the PODS-AI loader."""
+        from compare_models import ModelResult, main
+
+        wav_dir = tmp_path / "testing-wav"
+        _make_wav(wav_dir, "resident")
+
+        test_args = [
+            "compare_models.py",
+            "--wav-dir", str(wav_dir),
+            "--models", "podsai",
+            "--podsai-model-path", "example/model",
+            "--max-samples", "1",
+        ]
+
+        if variant is not None:
+            test_args.extend(["--podsai-variant", variant])
+
+        model = type(
+            "Model",
+            (),
+            {"predict": lambda self, _: {}},
+        )()
+
+        with patch.object(sys, "argv", test_args), \
+            patch(
+                "compare_models.get_model_inference",
+                return_value=model,
+            ) as load_model, \
+            patch(
+                "compare_models.evaluate_model",
+                return_value=ModelResult("podsai"),
+            ) as evaluate:
+
+            assert main() == 0
+
+        expected_loader_args = {
+            "model_type": "podsai",
+            "model_path": "example/model",
+            "model_revision": LATEST_PODSAI_MODEL_REVISION,
+        }
+
+        expected_loader_args.update(expected_config)
+
+        load_model.assert_called_once_with(
+            **expected_loader_args
+        )
+
+        assert evaluate.call_args.kwargs[
+            "model_variant"
+        ] == expected_name
+
+        assert evaluate.call_args.kwargs[
+            "inference_model"
+        ] is model
+
+    def test_podsai_multiple_variants(self, tmp_path):
+        """Each PODS-AI variant uses its own configuration."""
+        from compare_models import ModelResult, main
+        from unittest.mock import call
+
+        wav_dir = tmp_path / "testing-wav"
+        _make_wav(wav_dir, "resident")
+
+        test_args = [
+            "compare_models.py",
+            "--wav-dir", str(wav_dir),
+            "--models", "podsai",
+            "--podsai-model-path", "example/model",
+            "--podsai-variant", "default",
+            "--podsai-variant", "thresholded=mean_thresholded",
+            "--podsai-variant", "top3=mean_top_k:3",
+            "--max-samples", "1",
+        ]
+
+        models = [
+            type("Model", (), {"predict": lambda self, _: {}})()
+            for _ in range(3)
+        ]
+
+        with patch.object(sys, "argv", test_args), \
+            patch(
+                "compare_models.get_model_inference",
+                side_effect=models,
+            ) as load_model, \
+            patch(
+                "compare_models.evaluate_model",
+                side_effect=[
+                    ModelResult("podsai") for _ in range(3)
+                ],
+            ) as evaluate:
+
+            assert main() == 0
+
+        expected_common_args = {
+            "model_type": "podsai",
+            "model_path": "example/model",
+            "model_revision": LATEST_PODSAI_MODEL_REVISION,
+        }
+
+        assert load_model.call_args_list == [
+            call(**expected_common_args),
+            call(
+                **expected_common_args,
+                aggregation_strategy="mean_thresholded",
+            ),
+            call(
+                **expected_common_args,
+                aggregation_strategy="mean_top_k",
+                mean_top_k=3,
+            ),
+        ]
+
+        assert evaluate.call_count == 3
+
+        assert [
+            c.kwargs["model_variant"]
+            for c in evaluate.call_args_list
+        ] == ["default", "thresholded", "top3"]
+
+        for evaluation, model in zip(
+            evaluate.call_args_list, models
+        ):
+            assert evaluation.kwargs["inference_model"] is model
+
+    @pytest.mark.parametrize(
+        ("spec", "expected"),
+        [
+            (
+                "default",
+                ("default", None),
+            ),
+            (
+                "thresholded=mean_thresholded",
+                (
+                    "thresholded",
+                    {"aggregation_strategy": "mean_thresholded"},
+                ),
+            ),
+            (
+                "top3=mean_top_k:3",
+                (
+                    "top3",
+                    {
+                        "aggregation_strategy": "mean_top_k",
+                        "mean_top_k": 3,
+                    },
+                ),
+            ),
+        ],
+    )
+    def test_parse_podsai_variant(self, spec, expected):
+        """PODS-AI variants return flat configuration dictionaries."""
+        from compare_models import parse_podsai_variant
+
+        assert parse_podsai_variant(spec) == expected
+
+    @pytest.mark.parametrize(
+        "variant",
+        [
+            "",
+            "invalid",
+            "=mean_thresholded",
+            "default=mean_thresholded",
+            "top3=mean_top_k",
+            "top3=mean_thresholded:3",
+            "top3=invalid_strategy:3",
+            "top0=mean_top_k:0",
+            "top_negative=mean_top_k:-1",
+            "top_float=mean_top_k:2.5",
+            "top_invalid=mean_top_k:abc",
+        ],
+    )
+    def test_podsai_variant_invalid(self, variant):
+        """Invalid PODS-AI variants are rejected."""
+        from compare_models import parse_podsai_variant
+
+        with pytest.raises(ValueError):
+            parse_podsai_variant(variant)
+
+    @pytest.mark.parametrize(
+        ("extra_args", "expected_error"),
+        [
+            (
+                [
+                    "--models", "orcahello",
+                    "--podsai-variant", "top3=mean_top_k:3",
+                ],
+                "--podsai-variant requires podsai in --models",
+            ),
+            (
+                [
+                    "--models", "podsai",
+                    "--podsai-variant", "top=mean_top_k:2",
+                    "--podsai-variant", "top=mean_top_k:3",
+                ],
+                "PODS-AI variant names must be unique",
+            ),
+            (
+                [
+                    "--models", "podsai",
+                    "--podsai-variant", "default",
+                    "--podsai-variant", "default",
+                ],
+                "PODS-AI variant names must be unique",
+            ),
+        ],
+    )
+    def test_podsai_invalid_cli_config(
+        self, tmp_path, capsys, extra_args, expected_error
+    ):
+        """Invalid CLI configurations fail before model loading."""
+        from compare_models import main
+
+        wav_dir = tmp_path / "testing-wav"
+        _make_wav(wav_dir, "resident")
+
+        test_args = [
+            "compare_models.py",
+            "--wav-dir", str(wav_dir),
+            *extra_args,
+        ]
+
+        with patch.object(sys, "argv", test_args), \
+            patch(
+                "compare_models.get_model_inference"
+            ) as load_model:
+
+            assert main() == 1
+
+        load_model.assert_not_called()
+        assert expected_error in capsys.readouterr().err
 
 # ---------------------------------------------------------------------------
 # Tests for ModelResult confusion_matrix tracking

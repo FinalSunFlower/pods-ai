@@ -19,7 +19,7 @@ from unittest.mock import Mock, patch, MagicMock
 import torch
 from podsai_inference import NUM_SPECIAL_TOKENS
 from model_revisions import LATEST_PODSAI_MODEL_REVISION
-
+from podsai_inference import PodsAIInference
 
 # Pinned PODS-AI model revision for integration-test stability.
 PODSAI_TEST_MODEL_ID = "davethaler/whale-call-detector"
@@ -1097,3 +1097,438 @@ class TestIntegrationWithRealModels:
             assert len(result["local_confidences"]) == 29
         finally:
             Path(wav_path).unlink(missing_ok=True)
+
+class TestAggregationConfig:
+    """Tests for PODS-AI aggregation configuration."""
+
+    @patch("podsai_inference.AutoModelForAudioClassification")
+    @patch("podsai_inference.AutoFeatureExtractor")
+    def test_default_config(
+        self,
+        mock_extractor_class,
+        mock_model_class,
+        mock_feature_extractor,
+        mock_podsai_model,
+    ):
+        """Existing callers use the default aggregation strategy."""
+        mock_extractor_class.from_pretrained.return_value = (
+            mock_feature_extractor
+        )
+        mock_model_class.from_pretrained.return_value = (
+            mock_podsai_model
+        )
+
+        model = PodsAIInference("test-model-path")
+
+        assert model.aggregation_strategy == "default"
+        assert model.mean_top_k == 2
+
+    @pytest.mark.parametrize(
+        ("strategy", "top_k", "expected_strategy"),
+        [
+            (None, 2, "default"),
+            ("default", 2, "default"),
+            ("mean_thresholded", 2, "mean_thresholded"),
+            ("mean_top_k", 1, "mean_top_k"),
+            ("mean_top_k", 3, "mean_top_k"),
+        ],
+    )
+    @patch("podsai_inference.AutoModelForAudioClassification")
+    @patch("podsai_inference.AutoFeatureExtractor")
+    def test_aggregation_config(
+        self,
+        mock_extractor_class,
+        mock_model_class,
+        mock_feature_extractor,
+        mock_podsai_model,
+        strategy,
+        top_k,
+        expected_strategy,
+    ):
+        """Valid aggregation configurations are stored correctly."""
+        from podsai_inference import PodsAIInference
+
+        mock_extractor_class.from_pretrained.return_value = (
+            mock_feature_extractor
+        )
+        mock_model_class.from_pretrained.return_value = (
+            mock_podsai_model
+        )
+
+        model = PodsAIInference(
+            "test-model-path",
+            aggregation_strategy=strategy,
+            mean_top_k=top_k,
+        )
+
+        assert model.aggregation_strategy == expected_strategy
+        assert model.mean_top_k == top_k
+
+    @pytest.mark.parametrize(
+        "strategy",
+        ["invalid", "mean", "top_k"],
+    )
+    def test_invalid_aggregation_strategy(self, strategy):
+        """Unsupported strategies are rejected before model loading."""
+        from podsai_inference import PodsAIInference
+
+        with pytest.raises(
+            ValueError,
+            match="Invalid aggregation_strategy",
+        ):
+            PodsAIInference(
+                "test-model-path",
+                aggregation_strategy=strategy,
+            )
+
+    @pytest.mark.parametrize(
+        "top_k",
+        [0, -1, 2.5, True],
+    )
+    def test_invalid_mean_top_k(self, top_k):
+        """Top K must be a positive integer."""
+        from podsai_inference import PodsAIInference
+
+        with pytest.raises(
+            ValueError,
+            match="mean_top_k must be a positive integer",
+        ):
+            PodsAIInference(
+                "test-model-path",
+                aggregation_strategy="mean_top_k",
+                mean_top_k=top_k,
+            )
+
+class TestAggregationInference:
+    """Test aggregation strategies through predict()."""
+
+    @pytest.mark.parametrize(
+        ("strategy", "top_k", "expected_confidence"),
+        [
+            ("default", 2, 0.80),
+            ("mean_thresholded", 2, 0.80),
+            ("mean_top_k", 1, 0.90),
+            ("mean_top_k", 2, 0.85),
+            ("mean_top_k", 3, 0.80),
+            ("mean_top_k", 5, 0.58),
+        ],
+    )
+    @patch("podsai_inference.AutoModelForAudioClassification")
+    @patch("podsai_inference.AutoFeatureExtractor")
+    def test_predict_aggregation(
+        self,
+        mock_extractor_class,
+        mock_model_class,
+        mock_feature_extractor,
+        mock_podsai_model,
+        tmp_path,
+        strategy,
+        top_k,
+        expected_confidence,
+    ):
+        """Verify that predict() uses the selected aggregation strategy."""
+        from podsai_inference import PodsAIInference
+
+        mock_extractor_class.from_pretrained.return_value = (
+            mock_feature_extractor
+        )
+        mock_model_class.from_pretrained.return_value = (
+            mock_podsai_model
+        )
+
+        # Five segments with different resident probabilities.
+        probabilities = torch.tensor(
+            [
+                [0.80, 0.20, 0, 0, 0, 0, 0, 0],
+                [0.20, 0.80, 0, 0, 0, 0, 0, 0],
+                [0.30, 0.70, 0, 0, 0, 0, 0, 0],
+                [0.70, 0.30, 0, 0, 0, 0, 0, 0],
+                [0.10, 0.90, 0, 0, 0, 0, 0, 0],
+            ],
+            dtype=torch.float32,
+        )
+
+        def mock_forward(**kwargs):
+            batch_size = kwargs["input_values"].shape[0]
+            assert batch_size == 5
+
+            output = Mock()
+
+            # Convert probabilities to logits so that softmax
+            # reconstructs the original probabilities.
+            output.logits = torch.log(probabilities)
+
+            return output
+
+        mock_podsai_model.side_effect = mock_forward
+
+        model = PodsAIInference(
+            "test-model-path",
+            device="cpu",
+            threshold=0.5,
+            aggregation_strategy=strategy,
+            mean_top_k=top_k,
+        )
+
+        # 11 seconds produces five 3-second windows with a 2-second hop.
+        sr = 16000
+        audio_path = tmp_path / "test_aggregation.wav"
+
+        sf.write(
+            str(audio_path),
+            np.zeros(11 * sr, dtype=np.float32),
+            sr,
+        )
+
+        result = model.predict(
+            str(audio_path),
+            segment_duration=3,
+            hop_duration=2,
+        )
+
+        assert result["global_prediction"] == 1
+        assert result["global_prediction_label"] == "resident"
+
+        assert result["global_confidence"] == pytest.approx(
+            expected_confidence
+        )
+
+        assert result["per_class_probabilities"]["resident"] == (
+            pytest.approx(expected_confidence)
+        )
+
+        # Aggregation should not modify local predictions.
+        assert result["local_predictions"] == [0, 1, 1, 0, 1]
+
+        assert result["local_confidences"] == pytest.approx(
+            [0.20, 0.80, 0.70, 0.30, 0.90]
+        )
+
+        np.testing.assert_allclose(
+            np.asarray(result["local_probs"]),
+            probabilities.numpy(),
+            atol=1e-6,
+        )
+
+    """Tests for uniform probability aggregation."""
+    @pytest.mark.parametrize(
+        ("strategy", "expected_labels", "expected_confidence",
+         "expected_humpback_confidence"),
+        [
+            (
+                "mean_thresholded",
+                ["humpback", "resident"],
+                0.90,
+                0.90,
+            ),
+            (
+                "mean_top_k",
+                ["resident", "humpback"],
+                0.85,
+                0.90,
+            ),
+        ],
+    )
+    def test_multiclass_confidence(
+        self,
+        strategy,
+        expected_labels,
+        expected_confidence,
+        expected_humpback_confidence,
+    ):
+        """Qualification uses class probability; confidence uses call likelihood."""
+        from podsai_inference import aggregate_probability_predictions
+
+        result = aggregate_probability_predictions(
+            segment_probs=[
+                np.array([0.10, 0.60, 0.30]),
+                np.array([0.20, 0.70, 0.10]),
+                np.array([0.10, 0.20, 0.70]),
+            ],
+            local_predictions=[1, 1, 2],
+            local_confidences=[0.90, 0.80, 0.90],
+            id2label={
+                0: "water",
+                1: "resident",
+                2: "humpback",
+            },
+            negative_class_ids=[0],
+            strategy=strategy,
+            segment_threshold=0.5,
+            aggregation_threshold=0.5,
+            mean_top_k=2,
+        )
+
+        assert result["global_prediction_labels"] == expected_labels
+
+        assert result["global_prediction_label"] == expected_labels[0]
+
+        assert result["global_confidence"] == pytest.approx(
+            expected_confidence
+        )
+
+        assert result["per_class_probabilities"]["resident"] == (
+            pytest.approx(0.85)
+        )
+
+        assert result["per_class_probabilities"]["humpback"] == (
+            pytest.approx(expected_humpback_confidence)
+        )
+
+    @pytest.mark.parametrize(
+        ("segment_probs", "local_predictions",
+         "local_confidences", "expected_id", "expected_confidence"),
+        [
+            # Most common negative local prediction.
+            (
+                [[0.4, 0.3, 0.3],
+                 [0.3, 0.4, 0.3],
+                 [0.3, 0.4, 0.3]],
+                [0, 1, 1],
+                [0.3, 0.3, 0.3],
+                1,
+                (0.3 + 0.4 + 0.4) / 3,
+            ),
+
+            # No negative local predictions: prefer "other".
+            (
+                [[0.2, 0.3, 0.5]],
+                [2],
+                [0.5],
+                1,
+                0.0,
+            ),
+
+            # Empty input.
+            (
+                [],
+                [],
+                [],
+                1,
+                0.0,
+            ),
+        ],
+    )
+        
+    @pytest.mark.parametrize(
+            "strategy",
+            ["mean_thresholded", "mean_top_k"],
+        )
+    def test_no_qualifying_class(
+            self,
+            segment_probs,
+            local_predictions,
+            local_confidences,
+            expected_id,
+            expected_confidence,
+            strategy,
+        ):
+        """Fallback is preserved when no class qualifies."""
+        from podsai_inference import aggregate_probability_predictions
+
+        result = aggregate_probability_predictions(
+            segment_probs=[
+                np.asarray(p, dtype=float)
+                for p in segment_probs
+            ],
+            local_predictions=local_predictions,
+            local_confidences=local_confidences,
+            id2label={
+                0: "water",
+                1: "other",
+                2: "resident",
+            },
+            negative_class_ids=[0, 1],
+            strategy=strategy,
+            segment_threshold=0.8,
+            aggregation_threshold=0.8,
+            mean_top_k=2,
+        )
+
+        assert result["global_prediction"] == expected_id
+        assert result["global_prediction_labels"] == []
+
+        assert result["global_confidence"] == pytest.approx(
+            expected_confidence
+        )
+
+class TestSelectAggregationSegments:
+    """Tests for segment selection in probability aggregation."""
+
+    @pytest.mark.parametrize(
+        ("probabilities", "strategy", "threshold", "top_k", "expected"),
+        [
+            # Thresholded selection
+            ([0.2, 0.6, 0.9], "mean_thresholded", 0.5, 2, [1, 2]),
+
+            # Include probability equal to threshold
+            ([0.2, 0.5, 0.9], "mean_thresholded", 0.5, 2, [1, 2]),
+
+            # No qualifying segments
+            ([0.1, 0.2, 0.4], "mean_thresholded", 0.5, 2, []),
+
+            # All segments qualify
+            ([0.6, 0.7, 0.8], "mean_thresholded", 0.5, 2, [0, 1, 2]),
+
+            # Top K with unsorted probabilities
+            ([0.8, 0.2, 0.9, 0.4], "mean_top_k", 0.5, 2, [2, 0]),
+
+            # K = 1
+            ([0.2, 0.9, 0.6], "mean_top_k", 0.5, 1, [1]),
+
+            # K exceeds number of segments
+            ([0.2, 0.8], "mean_top_k", 0.5, 5, [1, 0]),
+
+            # Top K ignores segment_threshold
+            ([0.1, 0.2, 0.4], "mean_top_k", 0.5, 2, [2, 1]),
+
+            # Stable ordering for tied probabilities
+            ([0.8, 0.2, 0.8], "mean_top_k", 0.5, 1, [0]),
+
+            # Empty input
+            ([], "mean_thresholded", 0.5, 2, []),
+            ([], "mean_top_k", 0.5, 2, []),
+        ],
+    )
+    def test_select_aggregation_segments(
+        self, probabilities, strategy, threshold, top_k, expected
+    ):
+        from podsai_inference import select_aggregation_segments
+
+        result = select_aggregation_segments(
+            probabilities=np.asarray(probabilities, dtype=float),
+            strategy=strategy,
+            segment_threshold=threshold,
+            mean_top_k=top_k,
+        )
+
+        np.testing.assert_array_equal(result, expected)
+
+    def test_unsupported_strategy(self):
+        from podsai_inference import select_aggregation_segments
+
+        with pytest.raises(
+            ValueError,
+            match="Unsupported aggregation strategy",
+        ):
+            select_aggregation_segments(
+                probabilities=np.array([0.2, 0.8]),
+                strategy="invalid",
+                segment_threshold=0.5,
+                mean_top_k=2,
+            )
+
+    @pytest.mark.parametrize("top_k", [0, -1])
+    def test_invalid_top_k(self, top_k):
+        from podsai_inference import select_aggregation_segments
+
+        with pytest.raises(
+            ValueError,
+            match="mean_top_k must be positive",
+        ):
+            select_aggregation_segments(
+                probabilities=np.array([0.2, 0.8]),
+                strategy="mean_top_k",
+                segment_threshold=0.5,
+                mean_top_k=top_k,
+            )
