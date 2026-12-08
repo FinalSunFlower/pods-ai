@@ -4,6 +4,7 @@
 
 from datetime import datetime, timezone
 from unittest.mock import Mock, patch
+import pytest
 
 with patch("requests.get") as mock_feed:
     mock_feed.return_value.json.return_value = {"data": []}
@@ -78,7 +79,10 @@ def test_process_range_skips_failed_clip_and_empty_folders(tmp_path) -> None:
         ) == 0
     stream.get_next_clip.assert_not_called()
 
-
+@pytest.mark.xfail(
+    raises=IndexError,
+    reason="Blocked on https://github.com/orcasound/orca-hls-utils/issues/64",
+)
 def test_live_loop_uses_real_hls_stream_with_no_folders(tmp_path, monkeypatch) -> None:
     """The live loop constructs the installed HLS stream and completes empty polls."""
     monkeypatch.chdir(tmp_path)

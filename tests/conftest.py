@@ -45,12 +45,8 @@ _OPTIONAL_DEPS = [
     'scipy.signal',
     'huggingface_hub',
     'yaml',
-    'audio',
-    'audio.data',
 ]
 _OPTIONAL_PACKAGE_DEPS = {
-    'audio',
-    'audio.data',
     'azure',
     'azure.cosmos',
     'azure.storage.blob',
@@ -95,10 +91,6 @@ for _dep in _OPTIONAL_DEPS:
                     return torch.zeros((frame_count, num_mel_bins), dtype=torch.float32)
 
                 _stub.compliance.kaldi.fbank = _stub_fbank
-            elif _dep == 'audio.data':
-                _stub.AudioList = MagicMock()
-                _stub.AudioConfig = MagicMock()
-                _stub.SpectrogramConfig = MagicMock()
             elif _dep == 'pydub':
                 class _StubAudioSegment:
                     """Small PCM WAV segment used when pydub cannot import."""

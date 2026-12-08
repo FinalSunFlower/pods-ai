@@ -1,4 +1,6 @@
 azure-cosmos
+azure-storage-blob>=12.19.0
+opencensus-ext-azure>=1.1.9
 pytest
 boto3
 beautifulsoup4
