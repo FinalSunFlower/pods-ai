@@ -1651,3 +1651,60 @@ def test_require_n_does_not_pool_evidence_across_positive_classes(strict):
     assert result["num_local_positives"] == 2
     assert not result["global_detection"]
     assert result["global_prediction_labels"] == []
+
+
+@pytest.mark.parametrize("options,score,expected_positive,expected_count", [
+    ({"threshold": 0.8, "pred_local_threshold": 0.5}, 0.7, False, 2),
+    ({"threshold": 0.8, "pred_local_threshold": 0.5}, 0.85, True, 2),
+    ({"aggregation_strategy": "mean_thresholded", "segment_threshold": 0.6,
+      "aggregation_threshold": 0.9, "require_n_positive_segments": 2},
+     0.8, False, 2),
+    ({"aggregation_strategy": "mean_top_k", "segment_threshold": 0.9,
+      "aggregation_threshold": 0.5, "require_n_positive_segments": 2},
+     0.8, False, 0),
+    ({"aggregation_strategy": "mean_top_k", "segment_threshold": 0.6,
+      "aggregation_threshold": 0.9, "require_n_positive_segments": 2},
+     0.8, False, 2),
+    ({"aggregation_strategy": "mean_thresholded", "segment_threshold": 0.9,
+      "aggregation_threshold": 0.5, "require_n_positive_segments": 2},
+     0.8, False, 0),
+    ({"aggregation_strategy": "mean_thresholded", "segment_threshold": None,
+      "aggregation_threshold": None, "threshold": 0.8,
+      "require_n_positive_segments": 2}, 0.7, False, 0),
+    ({"aggregation_strategy": "mean_top_k", "pred_local_threshold": 0.9,
+      "pred_global_threshold": 0.5}, 0.6, False, 0),
+    ({"aggregation_strategy": "mean_top_k", "pred_local_threshold": 0.9,
+      "pred_global_threshold": 0.5, "require_n_positive_segments": 0},
+     0.6, False, 0),
+    ({"aggregation_strategy": "mean_top_k", "pred_global_threshold": 0.5,
+      "segment_threshold": 0.9}, 0.6, False, 0),
+    ({"aggregation_strategy": "mean_top_k", "pred_local_threshold": 0.9,
+      "pred_global_threshold": 0.5}, 0.95, True, 2),
+    ({"aggregation_strategy": "mean_top_k", "segment_threshold": 0.9},
+     0.6, True, None),
+])
+def test_predict_threshold_precedence_and_local_qualification(
+    options, score, expected_positive, expected_count,
+    mock_feature_extractor, mock_podsai_model, tmp_path,
+):
+    """Preserve threshold precedence and require local evidence only in split mode."""
+    probabilities = torch.tensor([[1.0 - score, score, 0, 0, 0, 0, 0, 0]])
+    mock_podsai_model.side_effect = lambda **kwargs: Mock(
+        logits=torch.log(probabilities).repeat(kwargs["input_values"].shape[0], 1)
+    )
+    with patch("podsai_inference.AutoFeatureExtractor") as extractor, patch(
+        "podsai_inference.AutoModelForAudioClassification"
+    ) as model_loader:
+        extractor.from_pretrained.return_value = mock_feature_extractor
+        model_loader.from_pretrained.return_value = mock_podsai_model
+        model = PodsAIInference("test-model-path", device="cpu", mean_top_k=2, **options)
+
+    audio_path = tmp_path / "thresholds.wav"
+    sf.write(audio_path, np.zeros(5 * 16000, dtype=np.float32), 16000)
+    result = model.predict(str(audio_path))
+
+    assert model.threshold == options.get("threshold", 0.5)
+    assert ("resident" in result["global_prediction_labels"]) is expected_positive
+    if expected_count is not None:
+        assert result["num_local_positives"] == expected_count
+        assert result["global_detection"] is expected_positive

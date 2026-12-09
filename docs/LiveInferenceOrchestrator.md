@@ -106,13 +106,19 @@ clip-level aggregation scores. `aggregation_strategy` also accepts
 `mean_top_k` with a positive `mean_top_k` value.
 
 The orchestrator forwards these options to `PodsAIInference`; aggregation and
-segment-count decisions are made there. If split thresholds are omitted, the
-existing `threshold` setting and aggregation behavior remain in effect.
+segment-count decisions are made there. Existing aggregation behavior remains
+active only when `pred_local_threshold`, `pred_global_threshold`, and
+`require_n_positive_segments` are all omitted. Setting the count alone also
+activates continuous aggregation and ignores `min_num_positive_calls_threshold`.
+For `mean_thresholded` and `mean_top_k`, count-only configurations preserve
+`segment_threshold` and `aggregation_threshold`. The `default` strategy uses
+the legacy `threshold` as the fallback for each omitted split threshold.
 `require_n_positive_segments` is disabled unless configured. When enabled,
 `use_strict_require_n: true` requires consecutive qualifying segments; `false`
 counts qualifying segments anywhere in the clip. The legacy
-`min_num_positive_calls_threshold` continues to control the existing default
-event-count path. The result's `num_local_positives` value is logged and stored
+`min_num_positive_calls_threshold` controls only the legacy default event-count
+path when all three opt-in settings are omitted. The result's
+`num_local_positives` value is logged and stored
 as `numLocalPositives` in metadata.
 
 ## GitHub CI configuration

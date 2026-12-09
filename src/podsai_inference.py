@@ -122,6 +122,7 @@ def aggregate_probability_predictions(
     require_n_positive_segments: int = 0,
     use_strict_require_n: bool = True,
     report_local_counts: bool = False,
+    require_local_positive: bool = False,
 ) -> dict:
     """Generate global predictions using uniform probability aggregation.
 
@@ -160,6 +161,8 @@ def aggregate_probability_predictions(
             qualifying segments anywhere in the clip.
         report_local_counts:
             Include global_detection and num_local_positives in the result.
+        require_local_positive:
+            Require at least one qualifying local segment per positive class.
 
     Returns:
         Dictionary containing global predictions and confidence scores.
@@ -231,8 +234,12 @@ def aggregate_probability_predictions(
     # 2. Qualify all classes using aggregated probabilities.
     # --------------------------------------------------------
 
+    minimum_positive_segments = max(
+        require_n_positive_segments, int(require_local_positive)
+    )
+
     def meets_positive_segment_requirement(class_id: int) -> bool:
-        if class_id in negative_ids or require_n_positive_segments == 0:
+        if class_id in negative_ids or minimum_positive_segments == 0:
             return True
 
         mask = [
@@ -242,12 +249,12 @@ def aggregate_probability_predictions(
             )
         ]
         if not use_strict_require_n:
-            return sum(mask) >= require_n_positive_segments
+            return sum(mask) >= minimum_positive_segments
 
         run_length = 0
         for is_positive in mask:
             run_length = run_length + 1 if is_positive else 0
-            if run_length >= require_n_positive_segments:
+            if run_length >= minimum_positive_segments:
                 return True
         return False
 
@@ -415,8 +422,8 @@ class PodsAIInference(ModelInference):  # Inherit from ModelInference
                  inference_batch_size: int = 8,
                  aggregation_strategy: Optional[str] = "default",
                  mean_top_k: int = 2,
-                 segment_threshold: float = 0.5,
-                 aggregation_threshold: float = 0.5,
+                 segment_threshold: Optional[float] = 0.5,
+                 aggregation_threshold: Optional[float] = 0.5,
                  pred_local_threshold: Optional[float] = None,
                  pred_global_threshold: Optional[float] = None,
                  require_n_positive_segments: Optional[int] = None,
@@ -461,11 +468,7 @@ class PodsAIInference(ModelInference):  # Inherit from ModelInference
                             Require consecutive qualifying segments when True.
         """
         super().__init__(model_path)  # Call parent constructor
-        self.threshold = (
-            pred_local_threshold
-            if pred_local_threshold is not None
-            else threshold
-        )
+        self.threshold = threshold
         self.min_num_positive_calls_threshold = min_num_positive_calls_threshold
         self.inference_batch_size = inference_batch_size
 
@@ -519,12 +522,12 @@ class PodsAIInference(ModelInference):  # Inherit from ModelInference
         self.aggregation_strategy = aggregation_strategy
         self.mean_top_k = mean_top_k
 
-        if not 0.0 <= segment_threshold <= 1.0:
+        if segment_threshold is not None and not 0.0 <= segment_threshold <= 1.0:
             raise ValueError(
                 "segment_threshold must be between 0 and 1."
             )
 
-        if not 0.0 <= aggregation_threshold <= 1.0:
+        if aggregation_threshold is not None and not 0.0 <= aggregation_threshold <= 1.0:
             raise ValueError(
                 "aggregation_threshold must be between 0 and 1."
             )
@@ -1090,23 +1093,21 @@ class PodsAIInference(ModelInference):  # Inherit from ModelInference
         split_thresholds_active = (
             self.pred_local_threshold is not None
             or self.pred_global_threshold is not None
-            or self.require_n_positive_segments is not None
         )
-        if self.aggregation_strategy != "default" or split_thresholds_active:
-            if split_thresholds_active:
-                segment_threshold = (
-                    self.pred_local_threshold
-                    if self.pred_local_threshold is not None
-                    else self.threshold
-                )
-                aggregation_threshold = (
-                    self.pred_global_threshold
-                    if self.pred_global_threshold is not None
-                    else self.threshold
-                )
-            else:
-                segment_threshold = self.segment_threshold
-                aggregation_threshold = self.aggregation_threshold
+        continuous_aggregation_active = (
+            split_thresholds_active or self.require_n_positive_segments is not None
+        )
+        if self.aggregation_strategy != "default" or continuous_aggregation_active:
+            segment_threshold = self.segment_threshold
+            aggregation_threshold = self.aggregation_threshold
+            if self.aggregation_strategy == "default" or segment_threshold is None:
+                segment_threshold = self.threshold
+            if self.aggregation_strategy == "default" or aggregation_threshold is None:
+                aggregation_threshold = self.threshold
+            if self.pred_local_threshold is not None:
+                segment_threshold = self.pred_local_threshold
+            if self.pred_global_threshold is not None:
+                aggregation_threshold = self.pred_global_threshold
 
             global_result = aggregate_probability_predictions(
                 segment_probs=segment_probs,
@@ -1122,7 +1123,8 @@ class PodsAIInference(ModelInference):  # Inherit from ModelInference
                     self.require_n_positive_segments or 0
                 ),
                 use_strict_require_n=self.use_strict_require_n,
-                report_local_counts=split_thresholds_active,
+                report_local_counts=continuous_aggregation_active,
+                require_local_positive=split_thresholds_active,
             )
 
             return {

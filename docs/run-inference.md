@@ -88,14 +88,22 @@ For multi-class PODS-AI inference, `global_prediction_labels` also reports every
 class that independently meets the evidence threshold. The legacy
 `global_prediction_label` remains the primary label for compatibility.
 
-Split thresholds and segment counting are opt-in. Without these options, the
+Split thresholds and segment counting are opt-in. Only when
+`pred_local_threshold`, `pred_global_threshold`, and
+`require_n_positive_segments` are all omitted do the
 `default`, `mean_thresholded`, and `mean_top_k` aggregation paths retain their
-existing behavior. In this mode, `pred_local_threshold` controls local positive
-qualification and `pred_global_threshold` controls clip-level aggregation. A
+existing behavior. Setting `require_n_positive_segments` alone activates
+continuous aggregation and ignores `min_num_positive_calls_threshold`;
+`mean_thresholded` and `mean_top_k` retain their configured `segment_threshold`
+and `aggregation_threshold`. The `default` strategy falls back to the legacy
+`threshold` for each omitted split threshold. In split mode,
+`pred_local_threshold` controls local positive qualification and
+`pred_global_threshold` controls clip-level aggregation. A
 positive class must meet both thresholds and, when N is set, the segment-count
-rule. `--no-use-strict-require-n` counts qualifying segments anywhere in the
-clip; the default requires a consecutive run. These options are not supported
-with ONNX models.
+rule. Even with N omitted or zero, split mode requires at least one qualifying
+local segment per positive class. `--no-use-strict-require-n` counts qualifying
+segments anywhere in the clip; the default requires a consecutive run. These
+options are not supported with ONNX models.
 
 ## Compatibility / Migration
 
