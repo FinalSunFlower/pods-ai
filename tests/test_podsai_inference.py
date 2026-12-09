@@ -15,7 +15,7 @@ import tempfile
 import time
 import soundfile as sf
 from pathlib import Path
-from unittest.mock import Mock, patch, MagicMock
+from unittest.mock import Mock, patch
 import torch
 from podsai_inference import NUM_SPECIAL_TOKENS
 from model_revisions import LATEST_PODSAI_MODEL_REVISION
@@ -772,7 +772,7 @@ class TestPodsAIInferenceIndexing:
             Path(audio_path).unlink(missing_ok=True)
 
         # Compute expected call-likelihoods: 1 - sum(negative_class_probs)
-        neg_ids = {model.label2id[l] for l in ("water", "vessel", "jingle", "human", "bird") if l in model.label2id}
+        neg_ids = {model.label2id[label] for label in ("water", "vessel", "jingle", "human", "bird") if label in model.label2id}
         # helper to compute call-likelihood
         def call_like(p):
             return 1.0 - float(sum(p[list(neg_ids)]))
@@ -851,7 +851,7 @@ class TestPodsAIInferenceIndexing:
 
         # Per-class values remain whale-call likelihoods; global background confidence
         # is the mean model probability for the selected background class.
-        neg_ids = {model.label2id[l] for l in ("water", "vessel", "jingle", "human", "bird") if l in model.label2id}
+        neg_ids = {model.label2id[label] for label in ("water", "vessel", "jingle", "human", "bird") if label in model.label2id}
         def call_like(p):
             return 1.0 - float(sum(p[list(neg_ids)]))
 
@@ -1532,3 +1532,122 @@ class TestSelectAggregationSegments:
                 segment_threshold=0.5,
                 mean_top_k=top_k,
             )
+
+
+def _run_split_aggregation(
+    resident_scores,
+    local_predictions,
+    local_confidences,
+    *,
+    local_threshold=0.5,
+    global_threshold=0.5,
+    require_n=0,
+    strict=True,
+):
+    from podsai_inference import aggregate_probability_predictions
+
+    segment_probs = [
+        np.asarray([1.0 - score, score, 0.0])
+        for score in resident_scores
+    ]
+    return aggregate_probability_predictions(
+        segment_probs=segment_probs,
+        local_predictions=local_predictions,
+        local_confidences=local_confidences,
+        id2label={0: "water", 1: "resident", 2: "transient"},
+        negative_class_ids=[0],
+        strategy="mean_thresholded",
+        segment_threshold=local_threshold,
+        aggregation_threshold=global_threshold,
+        mean_top_k=2,
+        require_n_positive_segments=require_n,
+        use_strict_require_n=strict,
+        report_local_counts=True,
+    )
+
+
+def test_require_n_rejects_spike_and_accepts_consecutive_segments():
+    spike = _run_split_aggregation(
+        [0.95, 0.05, 0.05], [1, 0, 0], [0.95, 0.1, 0.1], require_n=2
+    )
+    consecutive = _run_split_aggregation(
+        [0.95, 0.9, 0.05], [1, 1, 0], [0.95, 0.9, 0.1], require_n=2
+    )
+
+    assert not spike["global_detection"]
+    assert consecutive["global_detection"]
+    assert consecutive["global_prediction_label"] == "resident"
+
+
+def test_require_n_consecutive_and_non_consecutive_modes_differ():
+    scores = [0.95, 0.05, 0.9]
+    predictions = [1, 0, 1]
+    confidences = [0.95, 0.1, 0.9]
+
+    consecutive = _run_split_aggregation(
+        scores, predictions, confidences, require_n=2, strict=True
+    )
+    anywhere = _run_split_aggregation(
+        scores, predictions, confidences, require_n=2, strict=False
+    )
+
+    assert not consecutive["global_detection"]
+    assert anywhere["global_detection"]
+    assert anywhere["num_local_positives"] == 2
+
+
+def test_split_thresholds_control_local_count_global_qualification_and_confidence():
+    below_global = _run_split_aggregation(
+        [0.62, 0.78], [1, 1], [0.8, 0.9],
+        local_threshold=0.6, global_threshold=0.71, require_n=2,
+    )
+    above_global = _run_split_aggregation(
+        [0.62, 0.78], [1, 1], [0.8, 0.9],
+        local_threshold=0.6, global_threshold=0.69, require_n=2,
+    )
+
+    assert not below_global["global_detection"]
+    assert above_global["global_prediction_labels"] == ["resident"]
+    assert above_global["global_confidence"] == pytest.approx(0.85)
+    assert above_global["per_class_probabilities"]["resident"] == pytest.approx(0.85)
+
+
+def test_negative_fallback_confidence_and_short_clip_count_gate():
+    supported_negative = _run_split_aggregation(
+        [0.2, 0.3], [0, 0], [0.1, 0.2],
+        local_threshold=0.8, global_threshold=0.9, require_n=3,
+    )
+    unsupported_negative = _run_split_aggregation(
+        [0.1], [1], [0.1],
+        local_threshold=0.8, global_threshold=0.95, require_n=2,
+    )
+
+    assert not supported_negative["global_detection"]
+    assert supported_negative["global_confidence"] == pytest.approx(0.75)
+    assert not unsupported_negative["global_detection"]
+    assert unsupported_negative["global_confidence"] == 0.0
+
+
+@pytest.mark.parametrize("strict", [True, False])
+def test_require_n_does_not_pool_evidence_across_positive_classes(strict):
+    """Two different whale classes cannot satisfy a per-class count of two."""
+    from podsai_inference import aggregate_probability_predictions
+
+    result = aggregate_probability_predictions(
+        segment_probs=[np.array([0.05, 0.9, 0.05]), np.array([0.05, 0.05, 0.9])],
+        local_predictions=[1, 2],
+        local_confidences=[0.95, 0.95],
+        id2label={0: "water", 1: "resident", 2: "transient"},
+        negative_class_ids=[0],
+        strategy="mean_thresholded",
+        segment_threshold=0.5,
+        aggregation_threshold=0.5,
+        mean_top_k=2,
+        require_n_positive_segments=2,
+        use_strict_require_n=strict,
+        report_local_counts=True,
+    )
+
+    assert result["num_local_positives"] == 2
+    assert not result["global_detection"]
+    assert result["global_prediction_labels"] == []

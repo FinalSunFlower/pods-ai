@@ -101,17 +101,19 @@ aggregation_strategy: mean_thresholded
 ```
 
 `pred_local_threshold` selects scores for `mean_thresholded` aggregation and
-counts positive segments. `pred_global_threshold` is applied to the continuous
-aggregated confidence. `aggregation_strategy` also accepts `mean_top_k` with a
-positive `mean_top_k` value.
+counts local positives. `pred_global_threshold` is applied to continuous
+clip-level aggregation scores. `aggregation_strategy` also accepts
+`mean_top_k` with a positive `mean_top_k` value.
 
-When omitted, split thresholds fall back to `pred_threshold`, then the legacy
-`threshold`, then `0.5`. `min_num_positive_calls_threshold` maps to
-`require_n_positive_segments` unless that key is explicit. The legacy key does
-not enable strict gating; `use_strict_require_n` defaults to `false`.
-For uploaded detections, `globalPredictionLabel` and `tags` use the detected
-positive class. `modelGlobalPredictionLabel` and
-`modelGlobalPredictionLabels` retain the model's raw global classes.
+The orchestrator forwards these options to `PodsAIInference`; aggregation and
+segment-count decisions are made there. If split thresholds are omitted, the
+existing `threshold` setting and aggregation behavior remain in effect.
+`require_n_positive_segments` is disabled unless configured. When enabled,
+`use_strict_require_n: true` requires consecutive qualifying segments; `false`
+counts qualifying segments anywhere in the clip. The legacy
+`min_num_positive_calls_threshold` continues to control the existing default
+event-count path. The result's `num_local_positives` value is logged and stored
+as `numLocalPositives` in metadata.
 
 ## GitHub CI configuration
 

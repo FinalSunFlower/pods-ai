@@ -14,6 +14,7 @@ from typing import Any, Optional
 import requests
 
 from model_inference import get_model_inference
+from model_revisions import LATEST_PODSAI_MODEL_REVISION
 from orca_hls import get_date_range_stream
 from pytz import timezone as pytz_tz
 from run_inference import build_tags_list
@@ -32,8 +33,6 @@ ORCASOUND_S3_BUCKET = "audio-orcasound-net"
 NEGATIVE_LABELS = {"abiotic", "other", "water", "vessel", "jingle", "human", "bird"}
 
 PODSAI_MODEL_ID = "davethaler/whale-call-detector"
-from model_revisions import LATEST_PODSAI_MODEL_REVISION
-
 def get_hydro_attributes_from_feed() -> dict:
     hydrophone_location_data = {}
     """Get the API data from the Orcasound feed."""
@@ -163,14 +162,9 @@ def build_cosmosdb_metadata(
     )
 
     global_label = result.get("global_prediction_label", "")
-    local_labels = [
-        prediction_to_label(p, id2label)
-        for p in result.get("local_predictions", [])
-    ]
-
     tags = build_tags_list(result, id2label=id2label, negative_labels=negative_labels)
 
-    return {
+    metadata = {
         "id": str(uuid.uuid4()),
         "modelId": model_id,
         "audioUri": audio_uri,
@@ -184,6 +178,9 @@ def build_cosmosdb_metadata(
         "predictions": prediction_list,
         "tags": ";".join(tags),
     }
+    if "num_local_positives" in result:
+        metadata["numLocalPositives"] = int(result["num_local_positives"])
+    return metadata
 
 
 def parse_args() -> argparse.Namespace:
@@ -269,6 +266,26 @@ def load_model(orch_config: dict[str, Any], logger: logging.Logger) -> Any:
         "min_num_positive_calls_threshold": min_num_positive_calls_threshold,
         "model_revision": model_revision,
     }
+    inference_options = (
+        "aggregation_strategy",
+        "mean_top_k",
+        "segment_threshold",
+        "aggregation_threshold",
+        "pred_local_threshold",
+        "pred_global_threshold",
+        "require_n_positive_segments",
+        "use_strict_require_n",
+    )
+    for key in inference_options:
+        if key in orch_config:
+            kwargs[key] = orch_config[key]
+
+    global_prediction_config = orch_config.get("global_prediction", {})
+    if isinstance(global_prediction_config, dict):
+        for key in inference_options:
+            if key not in kwargs and key in global_prediction_config:
+                kwargs[key] = global_prediction_config[key]
+
     if device:
         kwargs["device"] = device
 
@@ -417,13 +434,24 @@ def _process_clip(
         id2label,
     )
     global_confidence = float(result.get("global_confidence", 0.0))
-    positive_segments = count_positive_segments(result, id2label=id2label)
-    detected = is_positive_label(global_prediction_label)
+    positive_segments = int(
+        result.get(
+            "num_local_positives",
+            count_positive_segments(result, id2label=id2label),
+        )
+    )
+    detected = bool(
+        result.get(
+            "global_detection",
+            is_positive_label(global_prediction_label),
+        )
+    )
 
     logger.info(
         f"Inference: prediction={global_prediction_label}, "
         f"confidence={global_confidence:.3f}, "
-        f"positive_segments={positive_segments}/{len(result.get('local_predictions', []))}",
+        f"positive_segments={positive_segments}/{len(result.get('local_predictions', []))}, "
+        f"numLocalPositives={positive_segments}",
         extra={"custom_dimensions": {"Hydrophone ID": hls_hydrophone_id}},
     )
 

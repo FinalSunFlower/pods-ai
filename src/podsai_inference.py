@@ -119,12 +119,16 @@ def aggregate_probability_predictions(
     segment_threshold: float,
     aggregation_threshold: float,
     mean_top_k: int,
+    require_n_positive_segments: int = 0,
+    use_strict_require_n: bool = True,
+    report_local_counts: bool = False,
 ) -> dict:
     """Generate global predictions using uniform probability aggregation.
 
-    All classes qualify based on aggregated raw class probabilities,
-    regardless of whether they are positive, negative, or background
-    classes. No minimum event count or local argmax is required.
+    Probability strategies qualify classes using aggregated raw class
+    probabilities. The split-threshold default strategy averages call
+    likelihoods for locally predicted positive classes. Optional require-N
+    gating applies independently to each positive class.
 
     Args:
         segment_probs:
@@ -138,7 +142,7 @@ def aggregate_probability_predictions(
         negative_class_ids:
             IDs of all non-whale classes.
         strategy:
-            Aggregation strategy: mean_thresholded or mean_top_k.
+            Aggregation strategy: default, mean_thresholded, or mean_top_k.
         segment_threshold:
             Minimum class probability for selecting segments
             when using mean_thresholded.
@@ -148,13 +152,19 @@ def aggregate_probability_predictions(
         mean_top_k:
             Number of highest-probability segments to select
             when using mean_top_k.
+        require_n_positive_segments:
+            Minimum qualifying local segments per positive class; zero disables
+            the requirement.
+        use_strict_require_n:
+            Require consecutive qualifying segments when True; otherwise count
+            qualifying segments anywhere in the clip.
+        report_local_counts:
+            Include global_detection and num_local_positives in the result.
 
     Returns:
         Dictionary containing global predictions and confidence scores.
 
-        Class qualification and ranking use aggregated raw class
-        probabilities. Per-class output confidences retain whale-call
-        likelihood semantics.
+        Per-class output confidences retain whale-call likelihood semantics.
     """
 
     negative_ids = set(negative_class_ids)
@@ -177,23 +187,39 @@ def aggregate_probability_predictions(
             dtype=float,
         )
 
-        selected_indices = select_aggregation_segments(
-            probabilities,
-            strategy,
-            segment_threshold,
-            mean_top_k,
-        )
+        if strategy == "default":
+            if cid in negative_ids:
+                selected_indices = np.arange(len(probabilities))
+            else:
+                selected_indices = np.flatnonzero(
+                    [
+                        predicted_id == cid and confidence >= segment_threshold
+                        for predicted_id, confidence in zip(
+                            local_predictions, call_likelihoods
+                        )
+                    ]
+                )
+        else:
+            selected_indices = select_aggregation_segments(
+                probabilities,
+                strategy,
+                segment_threshold,
+                mean_top_k,
+            )
 
         if selected_indices.size == 0:
             aggregation_scores[cid] = 0.0
             class_confidences[cid] = 0.0
             continue
 
-        # Raw class probability used for qualification
-        # and ranking.
-        aggregation_scores[cid] = float(
-            np.mean(probabilities[selected_indices])
-        )
+        if strategy == "default" and cid not in negative_ids:
+            aggregation_scores[cid] = float(
+                np.mean(call_likelihoods[selected_indices])
+            )
+        else:
+            aggregation_scores[cid] = float(
+                np.mean(probabilities[selected_indices])
+            )
 
         # Whale-call likelihood used for output confidence.
         # Use the same segments selected for aggregation.
@@ -205,10 +231,31 @@ def aggregate_probability_predictions(
     # 2. Qualify all classes using aggregated probabilities.
     # --------------------------------------------------------
 
+    def meets_positive_segment_requirement(class_id: int) -> bool:
+        if class_id in negative_ids or require_n_positive_segments == 0:
+            return True
+
+        mask = [
+            predicted_id == class_id and confidence >= segment_threshold
+            for predicted_id, confidence in zip(
+                local_predictions, call_likelihoods
+            )
+        ]
+        if not use_strict_require_n:
+            return sum(mask) >= require_n_positive_segments
+
+        run_length = 0
+        for is_positive in mask:
+            run_length = run_length + 1 if is_positive else 0
+            if run_length >= require_n_positive_segments:
+                return True
+        return False
+
     qualifying_ids = [
         cid for cid in id2label
         if aggregation_scores[cid] > 0.0
         and aggregation_scores[cid] >= aggregation_threshold
+        and meets_positive_segment_requirement(cid)
     ]
 
     # --------------------------------------------------------
@@ -313,7 +360,7 @@ def aggregate_probability_predictions(
     # 6. Return global prediction results.
     # --------------------------------------------------------
 
-    return {
+    result = {
         "global_prediction": global_prediction_id,
         "global_prediction_label": id2label[
             global_prediction_id
@@ -327,6 +374,18 @@ def aggregate_probability_predictions(
             for cid, label in id2label.items()
         },
     }
+    if report_local_counts:
+        result["global_detection"] = any(
+            cid not in negative_ids for cid in ordered_ids
+        )
+        result["num_local_positives"] = sum(
+            predicted_id not in negative_ids
+            and confidence >= segment_threshold
+            for predicted_id, confidence in zip(
+                local_predictions, call_likelihoods
+            )
+        )
+    return result
 
 # HuggingFace model_type value for the Audio Spectrogram Transformer architecture.
 # AST models expect a pre-computed mel spectrogram; raw-audio models (e.g. Wav2Vec2)
@@ -358,6 +417,10 @@ class PodsAIInference(ModelInference):  # Inherit from ModelInference
                  mean_top_k: int = 2,
                  segment_threshold: float = 0.5,
                  aggregation_threshold: float = 0.5,
+                 pred_local_threshold: Optional[float] = None,
+                 pred_global_threshold: Optional[float] = None,
+                 require_n_positive_segments: Optional[int] = None,
+                 use_strict_require_n: bool = True,
                 ) -> None:
         """
         Initialize the inference model.
@@ -388,11 +451,48 @@ class PodsAIInference(ModelInference):  # Inherit from ModelInference
             mean_top_k:
                             Number of highest segment probabilities to average when using mean_top_k. 
                             Default: 2.
+            pred_local_threshold:
+                            Segment threshold used for local qualification and mean_thresholded.
+            pred_global_threshold:
+                            Global threshold applied to continuous aggregation scores.
+            require_n_positive_segments:
+                            Optional count of positive segments required per class.
+            use_strict_require_n:
+                            Require consecutive qualifying segments when True.
         """
         super().__init__(model_path)  # Call parent constructor
-        self.threshold = threshold
+        self.threshold = (
+            pred_local_threshold
+            if pred_local_threshold is not None
+            else threshold
+        )
         self.min_num_positive_calls_threshold = min_num_positive_calls_threshold
         self.inference_batch_size = inference_batch_size
+
+        for name, value in (
+            ("pred_local_threshold", pred_local_threshold),
+            ("pred_global_threshold", pred_global_threshold),
+        ):
+            if value is not None and (
+                isinstance(value, bool) or not 0.0 <= value <= 1.0
+            ):
+                raise ValueError(f"{name} must be between 0 and 1.")
+
+        if require_n_positive_segments is not None and (
+            not isinstance(require_n_positive_segments, int)
+            or isinstance(require_n_positive_segments, bool)
+            or require_n_positive_segments < 0
+        ):
+            raise ValueError(
+                "require_n_positive_segments must be a non-negative integer."
+            )
+        if not isinstance(use_strict_require_n, bool):
+            raise ValueError("use_strict_require_n must be a boolean.")
+
+        self.pred_local_threshold = pred_local_threshold
+        self.pred_global_threshold = pred_global_threshold
+        self.require_n_positive_segments = require_n_positive_segments
+        self.use_strict_require_n = use_strict_require_n
 
         # Validate aggregation configuration.
         aggregation_strategy = aggregation_strategy or "default"
@@ -671,7 +771,7 @@ class PodsAIInference(ModelInference):  # Inherit from ModelInference
                     if hasattr(training_args, 'num_train_epochs'):
                         print(f"Training epochs: {training_args.num_train_epochs}")
                     metadata_found = True
-                except Exception as e:
+                except Exception:
                     # Silently skip if training_args.bin can't be loaded.
                     pass
 
@@ -987,7 +1087,27 @@ class PodsAIInference(ModelInference):  # Inherit from ModelInference
         )
 
         # Alternative probability-based aggregation strategies.
-        if self.aggregation_strategy != "default":
+        split_thresholds_active = (
+            self.pred_local_threshold is not None
+            or self.pred_global_threshold is not None
+            or self.require_n_positive_segments is not None
+        )
+        if self.aggregation_strategy != "default" or split_thresholds_active:
+            if split_thresholds_active:
+                segment_threshold = (
+                    self.pred_local_threshold
+                    if self.pred_local_threshold is not None
+                    else self.threshold
+                )
+                aggregation_threshold = (
+                    self.pred_global_threshold
+                    if self.pred_global_threshold is not None
+                    else self.threshold
+                )
+            else:
+                segment_threshold = self.segment_threshold
+                aggregation_threshold = self.aggregation_threshold
+
             global_result = aggregate_probability_predictions(
                 segment_probs=segment_probs,
                 local_predictions=local_predictions,
@@ -995,9 +1115,14 @@ class PodsAIInference(ModelInference):  # Inherit from ModelInference
                 id2label=self.id2label,
                 negative_class_ids=self.negative_class_ids,
                 strategy=self.aggregation_strategy,
-                segment_threshold=self.segment_threshold,
-                aggregation_threshold=self.aggregation_threshold,
+                segment_threshold=segment_threshold,
+                aggregation_threshold=aggregation_threshold,
                 mean_top_k=self.mean_top_k,
+                require_n_positive_segments=(
+                    self.require_n_positive_segments or 0
+                ),
+                use_strict_require_n=self.use_strict_require_n,
+                report_local_counts=split_thresholds_active,
             )
 
             return {
@@ -1150,8 +1275,8 @@ class PodsAIInference(ModelInference):  # Inherit from ModelInference
         NEGATIVE_LABEL_NAMES = {"jingle", "bird"}
         BACKGROUND_LABEL_NAMES = {"abiotic", "other", "water", "vessel", "human"}
 
-        negative_ids_set = {self.label2id[l] for l in NEGATIVE_LABEL_NAMES if l in self.label2id}
-        background_ids_set = {self.label2id[l] for l in BACKGROUND_LABEL_NAMES if l in self.label2id}
+        negative_ids_set = {self.label2id[label] for label in NEGATIVE_LABEL_NAMES if label in self.label2id}
+        background_ids_set = {self.label2id[label] for label in BACKGROUND_LABEL_NAMES if label in self.label2id}
         # Positive ids are any seen ids not classified as negative or background.
         seen_ids_set = set(unique_local_ids)
         positive_ids_set = seen_ids_set - negative_ids_set - background_ids_set

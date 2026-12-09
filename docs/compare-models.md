@@ -31,7 +31,7 @@ python src/compare_models.py [options]
 | `--max-samples N` | Evaluate at most `N` WAV files. `N` must be positive. |
 | `--category NAME` | Evaluate only the named category. |
 | `--orcahello-variant` | Optional configuration to compare orcahello model with different aggregation strategies. |
-| `--podsai-variant` | Optional configuration to compare podsai model with different aggregation strategies. |
+| `--podsai-variant` | Optional PODS-AI aggregation/split-threshold configuration. Repeat to compare variants. |
 
 Built-in model names map to these inference backends:
 
@@ -85,6 +85,33 @@ python src/compare_models.py --models podsai,custom --custom-model-path podsai.o
 Custom models are PODS-AI-compatible multi-class models. They use the same
 category-membership evaluation as `oldpodsai` and `podsai`,
 including the confusion matrix, F1, and FP/FN calculations.
+
+### PODS-AI variants
+
+Use `default`, `NAME=mean_thresholded`, or `NAME=mean_top_k:TOP_K` for the
+existing aggregation variants. Append colon-separated options to compare split
+thresholds and segment counting:
+
+```text
+NAME=STRATEGY[:TOP_K]:pred_local_threshold=FLOAT:pred_global_threshold=FLOAT:require_n_positive_segments=N:use_strict_require_n=true|false
+```
+
+For example, compare the existing aggregation paths with consecutive and
+non-consecutive two-segment gates:
+
+```bash
+python src/compare_models.py --models podsai \
+    --podsai-variant default \
+    --podsai-variant thresholded=mean_thresholded \
+    --podsai-variant top3=mean_top_k:3 \
+    --podsai-variant consecutive=default:pred_local_threshold=0.6:pred_global_threshold=0.5:require_n_positive_segments=2:use_strict_require_n=true \
+    --podsai-variant anywhere=default:pred_local_threshold=0.6:pred_global_threshold=0.5:require_n_positive_segments=2:use_strict_require_n=false
+```
+
+`pred_local_threshold` and `pred_global_threshold` must be in `[0, 1]`; N must
+be a non-negative integer. Strict mode requires N consecutive qualifying local
+segments for each positive class. Non-strict mode counts qualifying segments
+anywhere in the clip. PODS-AI variants are not supported for ONNX model paths.
 
 ### Inference contract
 

@@ -2,7 +2,6 @@
 # Copyright (c) PODS-AI contributors
 # SPDX-License-Identifier: MIT
 
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -59,6 +58,24 @@ def test_onnx_factory_forwards_extractor_and_revision():
         feature_extractor="example/model",
         model_revision="0123456789abcdef",
     )
+
+
+@pytest.mark.parametrize("option,value", [
+    ("aggregation_strategy", "mean_thresholded"),
+    ("mean_top_k", 2),
+    ("segment_threshold", 0.5),
+    ("aggregation_threshold", 0.5),
+    ("pred_local_threshold", 0.6),
+    ("pred_global_threshold", 0.5),
+    ("require_n_positive_segments", 2),
+    ("use_strict_require_n", False),
+])
+def test_onnx_factory_rejects_unsupported_aggregation_options(option, value):
+    """Unsupported options must fail before an ONNX model can be loaded."""
+    from model_inference import get_model_inference
+
+    with pytest.raises(ValueError, match=option):
+        get_model_inference("model.onnx", **{option: value})
 
 
 def test_orcahello_loader_passes_revision_only_for_hub_models(tmp_path):

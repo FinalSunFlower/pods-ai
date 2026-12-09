@@ -12,7 +12,6 @@ Tests cover:
 - Integration tests with real models (if available)
 """
 
-import sys
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
@@ -23,9 +22,10 @@ import numpy as np
 import pytest
 import soundfile as sf
 
+from model_revisions import LATEST_PODSAI_MODEL_REVISION
+
 # Pinned PODS-AI model revision for integration-test stability.
 PODSAI_TEST_MODEL_ID = "davethaler/whale-call-detector"
-from model_revisions import LATEST_PODSAI_MODEL_REVISION, PODSAI_WAV2VEC2_MODEL_REVISION
 
 
 # ---------------------------------------------------------------------------
@@ -1411,3 +1411,68 @@ class TestIntegrationWithRealModels:
         _verify_binary_result_structure(result)
         _verify_binary_prediction(result, label)
         _print_binary_result(result, f"orcahello-{label}")
+
+
+def test_run_inference_forwards_split_threshold_options():
+    from run_inference import run_inference
+
+    wav_path = _make_wav()
+    model = _make_podsai_model_mock()
+    options = {
+        "pred_local_threshold": 0.6,
+        "pred_global_threshold": 0.5,
+        "require_n_positive_segments": 2,
+        "use_strict_require_n": False,
+    }
+    try:
+        with patch("run_inference.get_model_inference", return_value=model) as load_model:
+            run_inference(wav_path, model_path="example/model", **options)
+        load_model.assert_called_once_with(
+            model_type="podsai",
+            model_path="example/model",
+            model_revision=None,
+            **options,
+        )
+    finally:
+        Path(wav_path).unlink(missing_ok=True)
+
+
+def test_run_inference_rejects_split_thresholds_for_onnx():
+    from run_inference import run_inference
+
+    with patch("run_inference.get_model_inference") as load_model:
+        with pytest.raises(ValueError, match="not supported with ONNX"):
+            run_inference(
+                "clip.wav",
+                model_path="model.onnx",
+                pred_local_threshold=0.6,
+            )
+    load_model.assert_not_called()
+
+
+def test_cli_forwards_split_threshold_options(tmp_path):
+    from run_inference import main
+
+    wav_path = _make_wav()
+    model = _make_podsai_model_mock()
+    try:
+        with patch(
+            "sys.argv",
+            [
+                "run_inference.py",
+                wav_path,
+                "--model-path", "example/model",
+                "--pred-local-threshold", "0.6",
+                "--pred-global-threshold", "0.5",
+                "--require-n-positive-segments", "2",
+                "--no-use-strict-require-n",
+            ],
+        ), patch("run_inference.get_model_inference", return_value=model) as load_model:
+            assert main() == 0
+
+        assert load_model.call_args.kwargs["pred_local_threshold"] == 0.6
+        assert load_model.call_args.kwargs["pred_global_threshold"] == 0.5
+        assert load_model.call_args.kwargs["require_n_positive_segments"] == 2
+        assert load_model.call_args.kwargs["use_strict_require_n"] is False
+    finally:
+        Path(wav_path).unlink(missing_ok=True)

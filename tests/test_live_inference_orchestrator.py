@@ -30,6 +30,33 @@ def test_get_model_id_without_release_version_is_unchanged() -> None:
     assert model_id == "davethaler/whale-call-detector"
 
 
+def test_load_model_forwards_aggregation_and_split_threshold_options() -> None:
+    config = {
+        "model_hf_repo_id": "example/model",
+        "threshold": 0.4,
+        "min_num_positive_calls_threshold": 5,
+        "pred_local_threshold": 0.6,
+        "pred_global_threshold": 0.5,
+        "require_n_positive_segments": 2,
+        "use_strict_require_n": False,
+        "aggregation_strategy": "mean_thresholded",
+    }
+
+    with patch.object(orchestrator, "get_model_inference") as load_model:
+        orchestrator.load_model(config, Mock())
+
+    kwargs = load_model.call_args.kwargs
+    assert kwargs["model_type"] == "podsai"
+    assert kwargs["model_path"] == "example/model"
+    assert kwargs["threshold"] == 0.4
+    assert kwargs["min_num_positive_calls_threshold"] == 5
+    assert kwargs["pred_local_threshold"] == 0.6
+    assert kwargs["pred_global_threshold"] == 0.5
+    assert kwargs["require_n_positive_segments"] == 2
+    assert kwargs["use_strict_require_n"] is False
+    assert kwargs["aggregation_strategy"] == "mean_thresholded"
+
+
 def test_process_range_downloads_and_processes_clips(tmp_path) -> None:
     """The HLS stream supplies downloaded clips and advances through the range."""
     stream = Mock()
@@ -201,6 +228,7 @@ def test_build_cosmosdb_metadata_includes_multiclass_fields() -> None:
         "local_confidences": [0.90, 0.20],
         "global_confidence": 0.9,
         "global_prediction_label": "transient",
+        "num_local_positives": 1,
         "hop_duration": 2.0,
         "segment_duration": 3.0,
     }
@@ -219,6 +247,7 @@ def test_build_cosmosdb_metadata_includes_multiclass_fields() -> None:
     assert metadata["modelId"] == "podsai-model"
     assert metadata["globalPredictionLabel"] == "transient"
     assert metadata["whaleFoundConfidence"] == 90.0
+    assert metadata["numLocalPositives"] == 1
     assert metadata["location"]["id"] == "unknown_feed"
     assert len(metadata["predictions"]) == 1
     assert metadata["predictions"][0]["label"] == "transient"
@@ -353,6 +382,52 @@ def test_process_clip_passes_configured_hydrophone_name() -> None:
             "clip.wav", "2025_01_15_12_00_00", model, config, None, None, Mock(), "model"
         )
     assert upload.call_args.kwargs["hydrophone_name"] == "Bush Point"
+
+
+def test_process_clip_uses_inference_decision_and_logs_local_positive_count(
+    tmp_path,
+) -> None:
+    model = Mock()
+    model.id2label = {0: "water", 1: "resident"}
+    result = {
+        "global_prediction_label": "resident",
+        "global_confidence": 0.42,
+        "global_detection": True,
+        "global_prediction_labels": ["resident"],
+        "num_local_positives": 2,
+        "local_predictions": [1, 1, 0],
+        "local_confidences": [0.9, 0.8, 0.1],
+    }
+    model.predict.return_value = result
+    config = {
+        "hls_hydrophone_id": "rpi_orcasound_lab",
+        "delete_local_wavs": False,
+        "upload_to_azure": True,
+    }
+    logger = Mock()
+    visualizer = Mock()
+    visualizer.write_spectrogram.return_value = str(tmp_path / "clip.png")
+
+    with patch.dict("sys.modules", {"spectrogram_visualizer": visualizer}), patch.object(
+        orchestrator, "upload_detection_to_azure"
+    ) as upload:
+        orchestrator._process_clip(
+            str(tmp_path / "clip.wav"),
+            "2026_01_01_00_00_00",
+            model,
+            config,
+            Mock(),
+            Mock(),
+            logger,
+            "model",
+        )
+
+    assert upload.call_args.args[2] is result
+    assert result["global_confidence"] == 0.42
+    assert any(
+        "numLocalPositives=2" in call.args[0]
+        for call in logger.info.call_args_list
+    )
 
 
 def test_upload_detection_to_azure_skips_existing_blobs(tmp_path) -> None:
