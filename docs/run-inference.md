@@ -38,8 +38,8 @@ usage: python run_inference.py [wav_file]
 | `--type` | PODS-AI model variant used with `--model podsai`: `ast` (default) or `wav2vec2` (older model variant). These map to the currently pinned revisions in `src/run_inference.py` |
 | `--model-path` | Path to model directory, HuggingFace Hub model ID, or PODS-AI ONNX file. Defaults to `orcasound/orcahello-srkw-detector-v1` for `orcahello`; defaults to `davethaler/whale-call-detector` for `podsai` |
 | `--pred-local-threshold` | Optional PODS-AI local segment qualification threshold. Defaults to the model's `threshold` value |
-| `--pred-global-threshold` | Optional PODS-AI threshold for continuous clip-level aggregation scores. Defaults to the model's `threshold` value |
-| `--require-n-positive-segments` | Optional count of local positive segments required for each positive class |
+| `--pred-global-threshold` | Optional PODS-AI threshold for positive clip qualification. Defaults to the model's `threshold` value |
+| `--require-n-positive-segments` | Additional per-class segment count gate; 0 disables it |
 | `--use-strict-require-n` / `--no-use-strict-require-n` | Require N consecutive qualifying segments or count N anywhere in the clip. Strict mode is the default when the count is enabled |
 
 When using `--node-name`, provide exactly one timestamp argument:
@@ -88,22 +88,23 @@ For multi-class PODS-AI inference, `global_prediction_labels` also reports every
 class that independently meets the evidence threshold. The legacy
 `global_prediction_label` remains the primary label for compatibility.
 
-Split thresholds and segment counting are opt-in. Only when
-`pred_local_threshold`, `pred_global_threshold`, and
-`require_n_positive_segments` are all omitted do the
-`default`, `mean_thresholded`, and `mean_top_k` aggregation paths retain their
-existing behavior. Setting `require_n_positive_segments` alone activates
-continuous aggregation and ignores `min_num_positive_calls_threshold`;
-`mean_thresholded` and `mean_top_k` retain their configured `segment_threshold`
-and `aggregation_threshold`. The `default` strategy falls back to the legacy
-`threshold` for each omitted split threshold. In split mode,
-`pred_local_threshold` controls local positive qualification and
-`pred_global_threshold` controls clip-level aggregation. A
-positive class must meet both thresholds and, when N is set, the segment-count
-rule. Even with N omitted or zero, split mode requires at least one qualifying
-local segment per positive class. `--no-use-strict-require-n` counts qualifying
-segments anywhere in the clip; the default requires a consecutive run. These
-options are not supported with ONNX models.
+Split thresholds and require-N are independent of the aggregation strategy.
+`default` retains its event-count requirement, class ordering, and confidence
+statistics, including when these options are supplied. It uses
+`pred_local_threshold` for local qualification and `pred_global_threshold` for
+positive clip qualification; each omitted cutoff falls back to the resolved
+per-call `threshold`. The probability strategies retain `segment_threshold` and
+`aggregation_threshold` when the corresponding split threshold is omitted.
+
+`require_n_positive_segments` adds a per-positive-class count gate when N > 0;
+`None` or `0` disables it and negative values are rejected. It never replaces
+`default`'s `min_num_positive_calls_threshold` event requirement.
+`--no-use-strict-require-n` counts qualifying segments anywhere in the clip;
+strict mode requires a consecutive run. Split mode requires local evidence even
+with N omitted or zero. Without a stricter cutoff or count gate, `default`,
+`default` with split thresholds of 0.5, and `default` with N=0 produce identical
+predictions and confidence scores when `threshold=0.5`. These options are not
+supported with ONNX models.
 
 ## Compatibility / Migration
 

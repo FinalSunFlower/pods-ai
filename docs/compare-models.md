@@ -109,9 +109,14 @@ python src/compare_models.py --models podsai \
 ```
 
 `pred_local_threshold` and `pred_global_threshold` must be in `[0, 1]`; N must
-be a non-negative integer. Strict mode requires N consecutive qualifying local
-segments for each positive class. Non-strict mode counts qualifying segments
-anywhere in the clip. PODS-AI variants are not supported for ONNX model paths.
+be a non-negative integer. N=0 disables the additional segment-count gate;
+negative values are rejected. Strict mode requires N consecutive qualifying
+local segments for each positive class; non-strict mode counts them anywhere
+in the clip. These options do not switch aggregation strategies: `default`
+keeps its scaled event requirement and confidence statistics. For example,
+`test=default:pred_local_threshold=0.5:pred_global_threshold=0.5` is equivalent
+to `default` at `threshold=0.5`, as is `disabled=default:require_n_positive_segments=0`.
+PODS-AI variants are not supported for ONNX model paths.
 
 ### Inference contract
 

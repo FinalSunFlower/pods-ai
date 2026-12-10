@@ -84,6 +84,20 @@ def _positive_event_ids(positive_mask: Sequence[bool | int]) -> list[Optional[in
         run_length += 1
     return event_ids
 
+def _meets_segment_count(mask: Sequence[bool], required: int, strict: bool) -> bool:
+    """Check an optional segment count, using consecutive runs in strict mode."""
+    if required <= 0:
+        return True
+    if not strict:
+        return sum(mask) >= required
+    run_length = 0
+    for is_positive in mask:
+        run_length = run_length + 1 if is_positive else 0
+        if run_length >= required:
+            return True
+    return False
+
+
 def select_aggregation_segments(
     probabilities: np.ndarray,
     strategy: str,
@@ -127,9 +141,8 @@ def aggregate_probability_predictions(
     """Generate global predictions using uniform probability aggregation.
 
     Probability strategies qualify classes using aggregated raw class
-    probabilities. The split-threshold default strategy averages call
-    likelihoods for locally predicted positive classes. Optional require-N
-    gating applies independently to each positive class.
+    probabilities. Optional require-N gating applies independently to each
+    positive class. Default event aggregation is handled by predict().
 
     Args:
         segment_probs:
@@ -143,7 +156,7 @@ def aggregate_probability_predictions(
         negative_class_ids:
             IDs of all non-whale classes.
         strategy:
-            Aggregation strategy: default, mean_thresholded, or mean_top_k.
+            Aggregation strategy: mean_thresholded or mean_top_k.
         segment_threshold:
             Minimum class probability for selecting segments
             when using mean_thresholded.
@@ -190,39 +203,18 @@ def aggregate_probability_predictions(
             dtype=float,
         )
 
-        if strategy == "default":
-            if cid in negative_ids:
-                selected_indices = np.arange(len(probabilities))
-            else:
-                selected_indices = np.flatnonzero(
-                    [
-                        predicted_id == cid and confidence >= segment_threshold
-                        for predicted_id, confidence in zip(
-                            local_predictions, call_likelihoods
-                        )
-                    ]
-                )
-        else:
-            selected_indices = select_aggregation_segments(
-                probabilities,
-                strategy,
-                segment_threshold,
-                mean_top_k,
-            )
+        selected_indices = select_aggregation_segments(
+            probabilities, strategy, segment_threshold, mean_top_k
+        )
 
         if selected_indices.size == 0:
             aggregation_scores[cid] = 0.0
             class_confidences[cid] = 0.0
             continue
 
-        if strategy == "default" and cid not in negative_ids:
-            aggregation_scores[cid] = float(
-                np.mean(call_likelihoods[selected_indices])
-            )
-        else:
-            aggregation_scores[cid] = float(
-                np.mean(probabilities[selected_indices])
-            )
+        aggregation_scores[cid] = float(
+            np.mean(probabilities[selected_indices])
+        )
 
         # Whale-call likelihood used for output confidence.
         # Use the same segments selected for aggregation.
@@ -248,15 +240,7 @@ def aggregate_probability_predictions(
                 local_predictions, call_likelihoods
             )
         ]
-        if not use_strict_require_n:
-            return sum(mask) >= minimum_positive_segments
-
-        run_length = 0
-        for is_positive in mask:
-            run_length = run_length + 1 if is_positive else 0
-            if run_length >= minimum_positive_segments:
-                return True
-        return False
+        return _meets_segment_count(mask, minimum_positive_segments, use_strict_require_n)
 
     qualifying_ids = [
         cid for cid in id2label
@@ -461,9 +445,9 @@ class PodsAIInference(ModelInference):  # Inherit from ModelInference
             pred_local_threshold:
                             Segment threshold used for local qualification and mean_thresholded.
             pred_global_threshold:
-                            Global threshold applied to continuous aggregation scores.
+                            Global threshold applied to the selected strategy's score.
             require_n_positive_segments:
-                            Optional count of positive segments required per class.
+                            Additional per-class segment gate; None or zero disables it.
             use_strict_require_n:
                             Require consecutive qualifying segments when True.
         """
@@ -1094,15 +1078,22 @@ class PodsAIInference(ModelInference):  # Inherit from ModelInference
             self.pred_local_threshold is not None
             or self.pred_global_threshold is not None
         )
-        continuous_aggregation_active = (
-            split_thresholds_active or self.require_n_positive_segments is not None
+        require_n = self.require_n_positive_segments or 0
+        report_local_counts = split_thresholds_active or require_n > 0
+        local_threshold = (
+            self.pred_local_threshold
+            if self.pred_local_threshold is not None else threshold
         )
-        if self.aggregation_strategy != "default" or continuous_aggregation_active:
+        global_threshold = (
+            self.pred_global_threshold
+            if self.pred_global_threshold is not None else threshold
+        )
+        if self.aggregation_strategy != "default":
             segment_threshold = self.segment_threshold
             aggregation_threshold = self.aggregation_threshold
-            if self.aggregation_strategy == "default" or segment_threshold is None:
+            if segment_threshold is None:
                 segment_threshold = threshold
-            if self.aggregation_strategy == "default" or aggregation_threshold is None:
+            if aggregation_threshold is None:
                 aggregation_threshold = threshold
             if self.pred_local_threshold is not None:
                 segment_threshold = self.pred_local_threshold
@@ -1119,11 +1110,9 @@ class PodsAIInference(ModelInference):  # Inherit from ModelInference
                 segment_threshold=segment_threshold,
                 aggregation_threshold=aggregation_threshold,
                 mean_top_k=self.mean_top_k,
-                require_n_positive_segments=(
-                    self.require_n_positive_segments or 0
-                ),
+                require_n_positive_segments=require_n,
                 use_strict_require_n=self.use_strict_require_n,
-                report_local_counts=continuous_aggregation_active,
+                report_local_counts=report_local_counts,
                 require_local_positive=split_thresholds_active,
             )
 
@@ -1149,7 +1138,7 @@ class PodsAIInference(ModelInference):  # Inherit from ModelInference
 
         # Filter for positive (whale) predictions with confidence above threshold.
         positive_mask = [
-            class_id not in self.negative_class_ids and conf >= threshold
+            class_id not in self.negative_class_ids and conf >= local_threshold
             for class_id, conf in zip(local_predictions, local_confidences)
         ]
 
@@ -1168,7 +1157,7 @@ class PodsAIInference(ModelInference):  # Inherit from ModelInference
         for class_id, conf, event_id in zip(
             local_predictions, local_confidences, event_ids
         ):
-            if event_id is None or class_id in self.negative_class_ids or conf < threshold:
+            if event_id is None or class_id in self.negative_class_ids or conf < local_threshold:
                 continue
             class_event_confidences.setdefault(class_id, {}).setdefault(
                 event_id, []
@@ -1178,6 +1167,21 @@ class PodsAIInference(ModelInference):  # Inherit from ModelInference
         class_votes = {
             class_id: [float(np.mean(values)) for values in events.values()]
             for class_id, events in class_event_confidences.items()
+        }
+        # Filter default's event scores before either class voting or its
+        # aggregate-evidence fallback can select a positive class.
+        class_votes = {
+            class_id: confidences
+            for class_id, confidences in class_votes.items()
+            if float(np.mean(confidences)) >= global_threshold
+            and _meets_segment_count(
+                [
+                    predicted_id == class_id and confidence >= local_threshold
+                    for predicted_id, confidence in zip(local_predictions, local_confidences)
+                ],
+                require_n,
+                self.use_strict_require_n,
+            )
         }
         qualifying_classes = {
             class_id: confidences
@@ -1343,7 +1347,7 @@ class PodsAIInference(ModelInference):  # Inherit from ModelInference
                 global_confidence = class_means.get(global_prediction_id, 0.0)
         # else keep previously computed global_prediction_id/global_prediction_label.
 
-        return {
+        result = {
             "local_predictions": local_predictions,
             "local_confidences": local_confidences,
             "local_probs": segment_probs,
@@ -1355,6 +1359,11 @@ class PodsAIInference(ModelInference):  # Inherit from ModelInference
             "hop_duration": float(hop_duration),
             "segment_duration": float(segment_duration),
         }
+        if report_local_counts:
+            result["global_detection"] = global_prediction_id not in self.negative_class_ids
+            result["num_local_positives"] = sum(positive_mask)
+        return result
+
 
 def get_podsai_inference(model_path: str, **kwargs) -> PodsAIInference:
     """

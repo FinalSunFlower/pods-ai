@@ -100,31 +100,29 @@ use_strict_require_n: false
 aggregation_strategy: mean_thresholded
 ```
 
-`pred_local_threshold` selects scores for `mean_thresholded` aggregation and
-counts local positives. `pred_global_threshold` is applied to continuous
-clip-level aggregation scores. `aggregation_strategy` also accepts
-`mean_top_k` with a positive `mean_top_k` value.
+`pred_local_threshold` controls local qualification and selects scores for
+`mean_thresholded`. `pred_global_threshold` qualifies positive classes using the
+selected strategy's clip score. These thresholds and the require-N gate do not
+change `aggregation_strategy`.
 
-The orchestrator forwards these options to `PodsAIInference`; aggregation and
-segment-count decisions are made there. Existing aggregation behavior remains
-active only when `pred_local_threshold`, `pred_global_threshold`, and
-`require_n_positive_segments` are all omitted. Setting the count alone also
-activates continuous aggregation and ignores `min_num_positive_calls_threshold`.
-For `mean_thresholded` and `mean_top_k`, count-only configurations preserve
-`segment_threshold` and `aggregation_threshold`. The `default` strategy uses
-the legacy `threshold` as the fallback for each omitted split threshold.
-Configuring either split threshold enforces at least one qualifying segment per
-positive class, even when `require_n_positive_segments` is omitted or zero.
-When configured, `require_n_positive_segments` is evaluated independently for
-each positive class. `use_strict_require_n: true` requires consecutive qualifying
-segments; `false` counts qualifying segments anywhere in the clip. The legacy
-`min_num_positive_calls_threshold` controls only the legacy default event-count
-path when all three opt-in settings are omitted.
+`default` retains its event counting, class ordering, and confidence statistics.
+`min_num_positive_calls_threshold` still controls its scaled event requirement,
+including when split thresholds or require-N are configured. Each omitted split
+threshold falls back to the resolved per-call `threshold`. `mean_thresholded`
+and `mean_top_k` retain their configured `segment_threshold` and
+`aggregation_threshold` when the corresponding split threshold is omitted.
+
+`require_n_positive_segments` is an additional independent per-positive-class
+gate. `None` or `0` disables it; negative values are rejected. For N > 0,
+`use_strict_require_n: true` requires consecutive qualifying segments; `false`
+counts qualifying segments anywhere in the clip. Configuring either split
+threshold still requires local evidence for each positive class. `default`
+continues to require its existing events even if N is disabled.
 
 `numLocalPositives` sums qualifying segments across all positive classes. It is
-added to metadata only when the inference result provides `num_local_positives`,
-which occurs when split thresholds or `require_n_positive_segments` are enabled.
-In legacy fallback mode, the count is logged without adding the metadata field.
+added to metadata only when inference supplies `num_local_positives`, which
+occurs when a split threshold or N > 0 is configured. Otherwise the count is
+logged without adding the metadata field.
 
 ## GitHub CI configuration
 

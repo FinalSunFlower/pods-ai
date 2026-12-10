@@ -1419,6 +1419,15 @@ class TestMainCLI:
                 },
             ),
             (
+                "test=default:pred_local_threshold=0.5:pred_global_threshold=0.5",
+                "test",
+                {
+                    "aggregation_strategy": "default",
+                    "pred_local_threshold": 0.5,
+                    "pred_global_threshold": 0.5,
+                },
+            ),
+            (
                 "top3=mean_top_k:3",
                 "top3",
                 {

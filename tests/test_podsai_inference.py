@@ -1746,3 +1746,98 @@ def test_predict_per_call_threshold_fallback_with_require_n(
         2 if "pred_local_threshold" in split_thresholds else 0
     )
     assert model.threshold == 0.5
+
+
+@pytest.fixture
+def predict_default_segments(mock_feature_extractor, mock_podsai_model, tmp_path):
+    """Run real default aggregation against deterministic segment probabilities."""
+    def predict(segments, **options):
+        probabilities = torch.tensor(segments, dtype=torch.float32)
+        mock_podsai_model.side_effect = lambda **kwargs: Mock(logits=torch.log(probabilities))
+        with patch("podsai_inference.AutoFeatureExtractor") as extractor, patch(
+            "podsai_inference.AutoModelForAudioClassification"
+        ) as loader:
+            extractor.from_pretrained.return_value = mock_feature_extractor
+            loader.from_pretrained.return_value = mock_podsai_model
+            model = PodsAIInference("test-model-path", device="cpu", **options)
+        audio_path = tmp_path / "default.wav"
+        sf.write(audio_path, np.zeros((2 * len(segments) + 1) * 16000), 16000)
+        with patch("podsai_inference.aggregate_probability_predictions") as aggregate:
+            result = model.predict(str(audio_path))
+        aggregate.assert_not_called()
+        return result
+    return predict
+
+
+@pytest.mark.parametrize("sequence", [
+    [0] * 12,
+    [1] * 12,
+    [1, 1] + [0] * 10,
+    [1, 0, 1] + [0] * 9,
+    [1, 2] + [0] * 10,
+    [1, 2, 1, 2] + [0] * 8,
+    [1, 0, 2] + [0] * 9,
+])
+def test_default_split_and_disabled_count_are_equivalent(sequence, predict_default_segments):
+    """Equivalent cutoffs and a disabled gate preserve default events and scores."""
+    segments = []
+    for class_id in sequence:
+        probabilities = [0.0] * 8
+        probabilities[class_id] = 0.8
+        probabilities[0 if class_id else 1] = 0.2
+        segments.append(probabilities)
+    baseline = predict_default_segments(segments)
+    from compare_models import parse_podsai_variant
+
+    _, split = parse_podsai_variant(
+        "test=default:pred_local_threshold=0.5:pred_global_threshold=0.5"
+    )
+    for options in [split, {"require_n_positive_segments": 0},
+                    {**split, "require_n_positive_segments": 0}]:
+        result = predict_default_segments(segments, **options)
+        for key in ["global_prediction", "global_prediction_label", "global_prediction_labels",
+                    "global_confidence", "per_class_probabilities", "local_predictions",
+                    "local_confidences"]:
+            assert result[key] == baseline[key], key
+
+
+@pytest.mark.parametrize("strict,expected", [(True, False), (False, True)])
+def test_default_adds_segment_gate_without_replacing_events(strict, expected, predict_default_segments):
+    """Separated positives meet default's events but only the non-strict count gate."""
+    positive = [0.2, 0.8, 0, 0, 0, 0, 0, 0]
+    negative = [0.8, 0.2, 0, 0, 0, 0, 0, 0]
+    segments = [positive, negative, positive] + [negative] * 9
+    result = predict_default_segments(
+        segments, require_n_positive_segments=2, use_strict_require_n=strict,
+    )
+    assert result["global_detection"] is expected
+    assert result["num_local_positives"] == 2
+
+
+def test_default_count_gate_does_not_bypass_event_requirement(predict_default_segments):
+    """Two adjacent positives satisfy N=2 but remain one event in a long clip."""
+    positive = [0.2, 0.8, 0, 0, 0, 0, 0, 0]
+    negative = [0.8, 0.2, 0, 0, 0, 0, 0, 0]
+    result = predict_default_segments(
+        [positive, positive] + [negative] * 10,
+        require_n_positive_segments=2, use_strict_require_n=False,
+    )
+    assert not result["global_detection"]
+    assert result["num_local_positives"] == 2
+
+
+def test_default_count_gate_is_per_class_in_fallback_vote(predict_default_segments):
+    """Separate classes cannot pool their segments to pass the additional count gate."""
+    result = predict_default_segments(
+        [[0.2, 0.8, 0, 0, 0, 0, 0, 0], [0.8, 0.2, 0, 0, 0, 0, 0, 0],
+         [0.2, 0, 0.8, 0, 0, 0, 0, 0]] + [[0.8, 0.2, 0, 0, 0, 0, 0, 0]] * 9,
+        require_n_positive_segments=2, use_strict_require_n=False,
+    )
+    assert not result["global_detection"]
+    assert result["num_local_positives"] == 2
+
+
+def test_negative_require_n_remains_invalid():
+    """Negative counts are rejected rather than silently enabling another strategy."""
+    with pytest.raises(ValueError, match="non-negative integer"):
+        PodsAIInference("test-model-path", require_n_positive_segments=-1)
