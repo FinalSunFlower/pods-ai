@@ -1849,3 +1849,29 @@ def test_invalid_canonical_thresholds(name, value):
     """Validate the sole threshold pair before loading model artifacts."""
     with pytest.raises(ValueError, match=name):
         PodsAIInference("test-model-path", **{name: value})
+
+
+@pytest.mark.parametrize("aggregation_threshold,expected_label,expected_labels", [
+    (0.8, "transient", ["transient"]),
+    (0.5, "resident", ["resident"]),
+    (0.95, "water", []),
+])
+def test_default_labels_include_accepted_fallback_class(
+    aggregation_threshold, expected_label, expected_labels, predict_default_segments,
+):
+    """Publish the fallback winner after global filtering without reviving rejected classes."""
+    resident_high = [0.3, 0.7, 0, 0, 0, 0, 0, 0]
+    resident_low = [0.3, 0.4, 0, 0, 0.3, 0, 0, 0]
+    transient = [0.1, 0, 0.9, 0, 0, 0, 0, 0]
+    result = predict_default_segments(
+        [resident_high, resident_low, resident_high, resident_low,
+         transient, transient] + [resident_low] * 6,
+        segment_threshold=0.5,
+        aggregation_threshold=aggregation_threshold,
+        min_num_positive_calls_threshold=2,
+    )
+
+    assert result["global_detection"] is (expected_label != "water")
+    assert result["global_prediction"] == {"resident": 1, "transient": 2, "water": 0}[expected_label]
+    assert result["global_prediction_label"] == expected_label
+    assert result["global_prediction_labels"] == expected_labels

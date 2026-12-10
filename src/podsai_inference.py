@@ -1262,6 +1262,9 @@ class PodsAIInference(ModelInference):  # Inherit from ModelInference
         positive_ids_set = seen_ids_set - negative_ids_set - background_ids_set
 
         qualifying_ids: list[int] = list(qualifying_classes)
+        if aggregation_threshold != segment_threshold and not qualifying_ids:
+            # Preserve the accepted fallback winner after global filtering.
+            qualifying_ids.extend(ordered_classes)
         for cid in unique_local_ids:
             if cid in qualifying_classes:
                 continue
