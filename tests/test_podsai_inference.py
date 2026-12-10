@@ -1654,8 +1654,8 @@ def test_require_n_does_not_pool_evidence_across_positive_classes(strict):
 
 
 @pytest.mark.parametrize("options,score,expected_positive,expected_count", [
-    ({"threshold": 0.8, "pred_local_threshold": 0.5}, 0.7, False, 2),
-    ({"threshold": 0.8, "pred_local_threshold": 0.5}, 0.85, True, 2),
+    ({"threshold": 0.8, "segment_threshold": 0.5}, 0.7, False, 2),
+    ({"threshold": 0.8, "segment_threshold": 0.5}, 0.85, True, 2),
     ({"aggregation_strategy": "mean_thresholded", "segment_threshold": 0.6,
       "aggregation_threshold": 0.9, "require_n_positive_segments": 2},
      0.8, False, 2),
@@ -1671,16 +1671,14 @@ def test_require_n_does_not_pool_evidence_across_positive_classes(strict):
     ({"aggregation_strategy": "mean_thresholded", "segment_threshold": None,
       "aggregation_threshold": None, "threshold": 0.8,
       "require_n_positive_segments": 2}, 0.7, False, 0),
-    ({"aggregation_strategy": "mean_top_k", "pred_local_threshold": 0.9,
-      "pred_global_threshold": 0.5}, 0.6, False, 0),
-    ({"aggregation_strategy": "mean_top_k", "pred_local_threshold": 0.9,
-      "pred_global_threshold": 0.5, "require_n_positive_segments": 0},
+    ({"aggregation_strategy": "mean_top_k", "segment_threshold": 0.9,
+      "aggregation_threshold": 0.5}, 0.6, False, 0),
+    ({"aggregation_strategy": "mean_top_k", "segment_threshold": 0.9,
+      "aggregation_threshold": 0.5, "require_n_positive_segments": 0},
      0.6, False, 0),
-    ({"aggregation_strategy": "mean_top_k", "pred_global_threshold": 0.5,
-      "segment_threshold": 0.9}, 0.6, False, 0),
-    ({"aggregation_strategy": "mean_top_k", "pred_local_threshold": 0.9,
-      "pred_global_threshold": 0.5}, 0.95, True, 2),
-    ({"aggregation_strategy": "mean_top_k", "segment_threshold": 0.9},
+    ({"aggregation_strategy": "mean_top_k", "segment_threshold": 0.9,
+      "aggregation_threshold": 0.5}, 0.95, True, 2),
+    ({"aggregation_strategy": "mean_top_k"},
      0.6, True, None),
 ])
 def test_predict_threshold_precedence_and_local_qualification(
@@ -1704,6 +1702,8 @@ def test_predict_threshold_precedence_and_local_qualification(
     result = model.predict(str(audio_path))
 
     assert model.threshold == options.get("threshold", 0.5)
+    assert not hasattr(model, "pred_local_threshold")
+    assert not hasattr(model, "pred_global_threshold")
     assert ("resident" in result["global_prediction_labels"]) is expected_positive
     if expected_count is not None:
         assert result["num_local_positives"] == expected_count
@@ -1712,9 +1712,9 @@ def test_predict_threshold_precedence_and_local_qualification(
 
 @pytest.mark.parametrize("split_thresholds,expected_positive", [
     ({}, False),
-    ({"pred_local_threshold": 0.5}, False),
-    ({"pred_global_threshold": 0.5}, False),
-    ({"pred_local_threshold": 0.5, "pred_global_threshold": 0.5}, True),
+    ({"segment_threshold": 0.5}, False),
+    ({"aggregation_threshold": 0.5}, False),
+    ({"segment_threshold": 0.5, "aggregation_threshold": 0.5}, True),
 ])
 def test_predict_per_call_threshold_fallback_with_require_n(
     split_thresholds, expected_positive, mock_feature_extractor,
@@ -1743,7 +1743,7 @@ def test_predict_per_call_threshold_fallback_with_require_n(
 
     assert result["global_detection"] is expected_positive
     assert result["num_local_positives"] == (
-        2 if "pred_local_threshold" in split_thresholds else 0
+        2 if "segment_threshold" in split_thresholds else 0
     )
     assert model.threshold == 0.5
 
@@ -1790,7 +1790,7 @@ def test_default_split_and_disabled_count_are_equivalent(sequence, predict_defau
     from compare_models import parse_podsai_variant
 
     _, split = parse_podsai_variant(
-        "test=default:pred_local_threshold=0.5:pred_global_threshold=0.5"
+        "test=default:segment_threshold=0.5:aggregation_threshold=0.5"
     )
     for options in [split, {"require_n_positive_segments": 0},
                     {**split, "require_n_positive_segments": 0}]:
@@ -1841,3 +1841,11 @@ def test_negative_require_n_remains_invalid():
     """Negative counts are rejected rather than silently enabling another strategy."""
     with pytest.raises(ValueError, match="non-negative integer"):
         PodsAIInference("test-model-path", require_n_positive_segments=-1)
+
+
+@pytest.mark.parametrize("name", ["segment_threshold", "aggregation_threshold"])
+@pytest.mark.parametrize("value", [-0.1, 1.1, True])
+def test_invalid_canonical_thresholds(name, value):
+    """Validate the sole threshold pair before loading model artifacts."""
+    with pytest.raises(ValueError, match=name):
+        PodsAIInference("test-model-path", **{name: value})

@@ -180,8 +180,8 @@ def run_inference(wav_path: str, model_type: str = "podsai",
                   inference_model: Optional[Any] = None,
                   start_time_utc: Optional[datetime] = None,
                   feature_extractor: Optional[str] = None,
-                  pred_local_threshold: Optional[float] = None,
-                  pred_global_threshold: Optional[float] = None,
+                  segment_threshold: Optional[float] = None,
+                  aggregation_threshold: Optional[float] = None,
                   require_n_positive_segments: Optional[int] = None,
                   use_strict_require_n: Optional[bool] = None) -> dict:
     """
@@ -198,8 +198,8 @@ def run_inference(wav_path: str, model_type: str = "podsai",
                         Defaults to LATEST_PODSAI_MODEL_REVISION when model_path is the default
                         PODS-AI Hub model.
         feature_extractor: Feature extractor/config path or Hub ID when model_path is an ONNX file.
-        pred_local_threshold: Optional segment-level PODS-AI threshold.
-        pred_global_threshold: Optional clip-level PODS-AI threshold.
+        segment_threshold: Optional segment-level PODS-AI threshold.
+        aggregation_threshold: Optional clip-level PODS-AI threshold.
         require_n_positive_segments: Optional per-class positive-segment count gate.
         use_strict_require_n: Require consecutive qualifying segments when True.
         model_variant: PODS-AI model variant to use when model_type is "podsai"
@@ -231,8 +231,8 @@ def run_inference(wav_path: str, model_type: str = "podsai",
     positive_segments: list[dict[str, Any]] = []
     global_prediction_labels: list[str] = []
     inference_options = {
-        "pred_local_threshold": pred_local_threshold,
-        "pred_global_threshold": pred_global_threshold,
+        "segment_threshold": segment_threshold,
+        "aggregation_threshold": aggregation_threshold,
         "require_n_positive_segments": require_n_positive_segments,
         "use_strict_require_n": use_strict_require_n,
     }
@@ -361,9 +361,7 @@ def run_inference(wav_path: str, model_type: str = "podsai",
                 else []
             )
         global_confidence = float(result.get("global_confidence", 0.0))
-        local_threshold = getattr(model, "pred_local_threshold", None)
-        if local_threshold is None and getattr(model, "aggregation_strategy", "default") != "default":
-            local_threshold = getattr(model, "segment_threshold", None)
+        local_threshold = getattr(model, "segment_threshold", None)
         if local_threshold is None:
             local_threshold = getattr(model, "threshold", None)
         positive_segments_count, positive_segments = calculate_positive_segments(
@@ -543,13 +541,15 @@ def main() -> int:
         help="Feature extractor/config to use when --model-path is an ONNX file.",
     )
     parser.add_argument(
-        "--pred-local-threshold",
+        "--segment-threshold", "--pred-local-threshold",
+        dest="segment_threshold",
         type=float,
         default=None,
         help="PODS-AI segment-level qualification threshold.",
     )
     parser.add_argument(
-        "--pred-global-threshold",
+        "--aggregation-threshold", "--pred-global-threshold",
+        dest="aggregation_threshold",
         type=float,
         default=None,
         help="PODS-AI clip-level qualification threshold.",
@@ -646,8 +646,8 @@ def main() -> int:
                 model_variant=args.type,
                 start_time_utc=start_time_utc,
                 feature_extractor=args.feature_extractor,
-                pred_local_threshold=args.pred_local_threshold,
-                pred_global_threshold=args.pred_global_threshold,
+                segment_threshold=args.segment_threshold,
+                aggregation_threshold=args.aggregation_threshold,
                 require_n_positive_segments=args.require_n_positive_segments,
                 use_strict_require_n=args.use_strict_require_n,
             )

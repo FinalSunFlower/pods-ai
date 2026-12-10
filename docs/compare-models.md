@@ -93,7 +93,7 @@ existing aggregation variants. Append colon-separated options to compare split
 thresholds and segment counting:
 
 ```text
-NAME=STRATEGY[:TOP_K]:pred_local_threshold=FLOAT:pred_global_threshold=FLOAT:require_n_positive_segments=N:use_strict_require_n=true|false
+NAME=STRATEGY[:TOP_K]:segment_threshold=FLOAT:aggregation_threshold=FLOAT:require_n_positive_segments=N:use_strict_require_n=true|false
 ```
 
 For example, compare the existing aggregation paths with consecutive and
@@ -104,18 +104,21 @@ python src/compare_models.py --models podsai \
     --podsai-variant default \
     --podsai-variant thresholded=mean_thresholded \
     --podsai-variant top3=mean_top_k:3 \
-    --podsai-variant consecutive=default:pred_local_threshold=0.6:pred_global_threshold=0.5:require_n_positive_segments=2:use_strict_require_n=true \
-    --podsai-variant anywhere=default:pred_local_threshold=0.6:pred_global_threshold=0.5:require_n_positive_segments=2:use_strict_require_n=false
+    --podsai-variant consecutive=default:segment_threshold=0.6:aggregation_threshold=0.5:require_n_positive_segments=2:use_strict_require_n=true \
+    --podsai-variant anywhere=default:segment_threshold=0.6:aggregation_threshold=0.5:require_n_positive_segments=2:use_strict_require_n=false
 ```
 
-`pred_local_threshold` and `pred_global_threshold` must be in `[0, 1]`; N must
+`segment_threshold` and `aggregation_threshold` must be in `[0, 1]`; N must
 be a non-negative integer. N=0 disables the additional segment-count gate;
 negative values are rejected. Strict mode requires N consecutive qualifying
 local segments for each positive class; non-strict mode counts them anywhere
 in the clip. These options do not switch aggregation strategies: `default`
 keeps its scaled event requirement and confidence statistics. For example,
-`test=default:pred_local_threshold=0.5:pred_global_threshold=0.5` is equivalent
+`test=default:segment_threshold=0.5:aggregation_threshold=0.5` is equivalent
 to `default` at `threshold=0.5`, as is `disabled=default:require_n_positive_segments=0`.
+Variant options use only `segment_threshold` and `aggregation_threshold`;
+the duplicate `pred_*` variant names are not accepted. Omitted or `None` model
+thresholds fall back to the resolved per-call `threshold` (normally 0.5).
 PODS-AI variants are not supported for ONNX model paths.
 
 ### Inference contract

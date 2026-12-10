@@ -271,20 +271,24 @@ def load_model(orch_config: dict[str, Any], logger: logging.Logger) -> Any:
         "mean_top_k",
         "segment_threshold",
         "aggregation_threshold",
-        "pred_local_threshold",
-        "pred_global_threshold",
         "require_n_positive_segments",
         "use_strict_require_n",
     )
-    for key in inference_options:
-        if key in orch_config:
-            kwargs[key] = orch_config[key]
-
+    threshold_aliases = {
+        "segment_threshold": ("predLocalThreshold", "pred_local_threshold"),
+        "aggregation_threshold": ("predGlobalThreshold", "pred_global_threshold"),
+    }
     global_prediction_config = orch_config.get("global_prediction", {})
-    if isinstance(global_prediction_config, dict):
+    for config in (orch_config, global_prediction_config):
+        if not isinstance(config, dict):
+            continue
         for key in inference_options:
-            if key not in kwargs and key in global_prediction_config:
-                kwargs[key] = global_prediction_config[key]
+            if key in kwargs:
+                continue
+            for name in (key, *threshold_aliases.get(key, ())):
+                if name in config:
+                    kwargs[key] = config[name]
+                    break
 
     if device:
         kwargs["device"] = device

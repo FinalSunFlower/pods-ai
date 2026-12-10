@@ -392,8 +392,8 @@ def parse_podsai_variant(spec: str) -> tuple[str, Optional[dict]]:
         option_start = 2
 
     option_types = {
-        "pred_local_threshold": float,
-        "pred_global_threshold": float,
+        "segment_threshold": float,
+        "aggregation_threshold": float,
         "require_n_positive_segments": int,
     }
     allowed_options = {*option_types, "use_strict_require_n"}
@@ -848,10 +848,10 @@ def main() -> int:
             "Can be specified multiple times. "
             "Use '--podsai-variant default' to include "
             "the default config in the comparison. "
-            "Append pred_local_threshold, pred_global_threshold, "
+            "Append segment_threshold, aggregation_threshold, "
             "require_n_positive_segments, and use_strict_require_n options "
             "after colons. Example: strict=mean_thresholded:"
-            "pred_local_threshold=0.6:pred_global_threshold=0.5:"
+            "segment_threshold=0.6:aggregation_threshold=0.5:"
             "require_n_positive_segments=2:use_strict_require_n=true."
         ),
     )

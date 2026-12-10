@@ -278,8 +278,6 @@ def get_model_inference(model_path: Optional[str] = None, model_type: str = "pod
                     "mean_top_k",
                     "segment_threshold",
                     "aggregation_threshold",
-                    "pred_local_threshold",
-                    "pred_global_threshold",
                     "require_n_positive_segments",
                     "use_strict_require_n",
                 )

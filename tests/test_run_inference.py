@@ -58,7 +58,6 @@ def _make_podsai_model_mock(num_local: int = 10) -> MagicMock:
     }
     mock_model.label2id = {v: k for k, v in mock_model.id2label.items()}
     mock_model.threshold = 0.5
-    mock_model.pred_local_threshold = None
     mock_model.aggregation_strategy = "default"
     mock_model.segment_threshold = 0.5
 
@@ -1422,8 +1421,8 @@ def test_run_inference_forwards_split_threshold_options():
     wav_path = _make_wav()
     model = _make_podsai_model_mock()
     options = {
-        "pred_local_threshold": 0.6,
-        "pred_global_threshold": 0.5,
+        "segment_threshold": 0.6,
+        "aggregation_threshold": 0.5,
         "require_n_positive_segments": 2,
         "use_strict_require_n": False,
     }
@@ -1448,7 +1447,7 @@ def test_run_inference_rejects_split_thresholds_for_onnx():
             run_inference(
                 "clip.wav",
                 model_path="model.onnx",
-                pred_local_threshold=0.6,
+                segment_threshold=0.6,
             )
     load_model.assert_not_called()
 
@@ -1473,25 +1472,24 @@ def test_cli_forwards_split_threshold_options(tmp_path):
         ), patch("run_inference.get_model_inference", return_value=model) as load_model:
             assert main() == 0
 
-        assert load_model.call_args.kwargs["pred_local_threshold"] == 0.6
-        assert load_model.call_args.kwargs["pred_global_threshold"] == 0.5
+        assert load_model.call_args.kwargs["segment_threshold"] == 0.6
+        assert load_model.call_args.kwargs["aggregation_threshold"] == 0.5
         assert load_model.call_args.kwargs["require_n_positive_segments"] == 2
         assert load_model.call_args.kwargs["use_strict_require_n"] is False
     finally:
         Path(wav_path).unlink(missing_ok=True)
 
 
-@pytest.mark.parametrize("strategy,local_threshold,segment_threshold,expected_count", [
-    ("default", 0.9, 0.5, 0),
-    ("mean_thresholded", None, 0.9, 0),
-    ("mean_top_k", None, 0.9, 0),
-    ("mean_top_k", 0.9, 0.5, 0),
-    ("mean_thresholded", None, None, 2),
-    ("default", None, 0.9, 2),
-    ("mean_top_k", 0.0, 0.9, 2),
+@pytest.mark.parametrize("strategy,segment_threshold,expected_count", [
+    ("default", 0.9, 0),
+    ("mean_thresholded", 0.9, 0),
+    ("mean_top_k", 0.9, 0),
+    ("mean_thresholded", None, 2),
+    ("default", None, 2),
+    ("mean_top_k", 0.0, 2),
 ])
 def test_reported_positive_segments_use_effective_local_threshold(
-    tmp_path, strategy, local_threshold, segment_threshold, expected_count,
+    tmp_path, strategy, segment_threshold, expected_count,
 ):
     """Reported segment details follow the same threshold precedence as predict()."""
     from run_inference import run_inference
@@ -1499,7 +1497,6 @@ def test_reported_positive_segments_use_effective_local_threshold(
     wav_path = tmp_path / "clip.wav"
     sf.write(wav_path, np.zeros(16000, dtype=np.float32), 16000)
     model = _make_podsai_model_mock()
-    model.pred_local_threshold = local_threshold
     model.aggregation_strategy = strategy
     model.segment_threshold = segment_threshold
     model.predict.return_value.update(
@@ -1512,27 +1509,34 @@ def test_reported_positive_segments_use_effective_local_threshold(
     assert len(result["positive_segments"]) == expected_count
 
 
-def test_cli_local_threshold_excludes_segments_below_threshold(tmp_path):
+@pytest.mark.parametrize("local_flag,global_flag", [
+    ("--segment-threshold", "--aggregation-threshold"),
+    ("--pred-local-threshold", "--pred-global-threshold"),
+])
+def test_cli_local_threshold_excludes_segments_below_threshold(tmp_path, local_flag, global_flag):
     """The CLI reports no positives below an explicitly configured local cutoff."""
     from run_inference import main
 
     wav_path = tmp_path / "clip.wav"
     sf.write(wav_path, np.zeros(16000, dtype=np.float32), 16000)
     model = _make_podsai_model_mock()
-    model.pred_local_threshold = 0.9
+    model.segment_threshold = 0.9
     model.predict.return_value.update(
         local_predictions=[1, 1], local_confidences=[0.6, 0.6]
     )
 
     with patch("sys.argv", [
-        "run_inference.py", str(wav_path), "--pred-local-threshold", "0.9",
+        "run_inference.py", str(wav_path), local_flag, "0.9", global_flag, "0.8",
     ]), patch("run_inference.get_model_inference", return_value=model) as loader, patch(
         "run_inference.print_results"
     ) as print_results:
         assert main() == 0
 
     assert model.threshold == 0.5
-    assert loader.call_args.kwargs["pred_local_threshold"] == 0.9
+    assert loader.call_args.kwargs["segment_threshold"] == 0.9
+    assert loader.call_args.kwargs["aggregation_threshold"] == 0.8
+    assert "pred_local_threshold" not in loader.call_args.kwargs
+    assert "pred_global_threshold" not in loader.call_args.kwargs
     result = print_results.call_args.args[0]
     assert result["positive_segments_count"] == 0
     assert result["positive_segments"] == []

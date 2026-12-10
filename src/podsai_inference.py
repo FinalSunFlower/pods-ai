@@ -406,10 +406,8 @@ class PodsAIInference(ModelInference):  # Inherit from ModelInference
                  inference_batch_size: int = 8,
                  aggregation_strategy: Optional[str] = "default",
                  mean_top_k: int = 2,
-                 segment_threshold: Optional[float] = 0.5,
-                 aggregation_threshold: Optional[float] = 0.5,
-                 pred_local_threshold: Optional[float] = None,
-                 pred_global_threshold: Optional[float] = None,
+                 segment_threshold: Optional[float] = None,
+                 aggregation_threshold: Optional[float] = None,
                  require_n_positive_segments: Optional[int] = None,
                  use_strict_require_n: bool = True,
                 ) -> None:
@@ -442,10 +440,12 @@ class PodsAIInference(ModelInference):  # Inherit from ModelInference
             mean_top_k:
                             Number of highest segment probabilities to average when using mean_top_k. 
                             Default: 2.
-            pred_local_threshold:
+            segment_threshold:
                             Segment threshold used for local qualification and mean_thresholded.
-            pred_global_threshold:
+                            None falls back to the resolved per-call threshold.
+            aggregation_threshold:
                             Global threshold applied to the selected strategy's score.
+                            None falls back to the resolved per-call threshold.
             require_n_positive_segments:
                             Additional per-class segment gate; None or zero disables it.
             use_strict_require_n:
@@ -457,8 +457,8 @@ class PodsAIInference(ModelInference):  # Inherit from ModelInference
         self.inference_batch_size = inference_batch_size
 
         for name, value in (
-            ("pred_local_threshold", pred_local_threshold),
-            ("pred_global_threshold", pred_global_threshold),
+            ("segment_threshold", segment_threshold),
+            ("aggregation_threshold", aggregation_threshold),
         ):
             if value is not None and (
                 isinstance(value, bool) or not 0.0 <= value <= 1.0
@@ -476,8 +476,6 @@ class PodsAIInference(ModelInference):  # Inherit from ModelInference
         if not isinstance(use_strict_require_n, bool):
             raise ValueError("use_strict_require_n must be a boolean.")
 
-        self.pred_local_threshold = pred_local_threshold
-        self.pred_global_threshold = pred_global_threshold
         self.require_n_positive_segments = require_n_positive_segments
         self.use_strict_require_n = use_strict_require_n
 
@@ -505,16 +503,6 @@ class PodsAIInference(ModelInference):  # Inherit from ModelInference
 
         self.aggregation_strategy = aggregation_strategy
         self.mean_top_k = mean_top_k
-
-        if segment_threshold is not None and not 0.0 <= segment_threshold <= 1.0:
-            raise ValueError(
-                "segment_threshold must be between 0 and 1."
-            )
-
-        if aggregation_threshold is not None and not 0.0 <= aggregation_threshold <= 1.0:
-            raise ValueError(
-                "aggregation_threshold must be between 0 and 1."
-            )
 
         self.segment_threshold = segment_threshold
         self.aggregation_threshold = aggregation_threshold
@@ -1074,32 +1062,18 @@ class PodsAIInference(ModelInference):  # Inherit from ModelInference
         )
 
         # Alternative probability-based aggregation strategies.
-        split_thresholds_active = (
-            self.pred_local_threshold is not None
-            or self.pred_global_threshold is not None
+        thresholds_configured = (
+            self.segment_threshold is not None or self.aggregation_threshold is not None
         )
         require_n = self.require_n_positive_segments or 0
-        report_local_counts = split_thresholds_active or require_n > 0
-        local_threshold = (
-            self.pred_local_threshold
-            if self.pred_local_threshold is not None else threshold
+        report_local_counts = thresholds_configured or require_n > 0
+        segment_threshold = (
+            self.segment_threshold if self.segment_threshold is not None else threshold
         )
-        global_threshold = (
-            self.pred_global_threshold
-            if self.pred_global_threshold is not None else threshold
+        aggregation_threshold = (
+            self.aggregation_threshold if self.aggregation_threshold is not None else threshold
         )
         if self.aggregation_strategy != "default":
-            segment_threshold = self.segment_threshold
-            aggregation_threshold = self.aggregation_threshold
-            if segment_threshold is None:
-                segment_threshold = threshold
-            if aggregation_threshold is None:
-                aggregation_threshold = threshold
-            if self.pred_local_threshold is not None:
-                segment_threshold = self.pred_local_threshold
-            if self.pred_global_threshold is not None:
-                aggregation_threshold = self.pred_global_threshold
-
             global_result = aggregate_probability_predictions(
                 segment_probs=segment_probs,
                 local_predictions=local_predictions,
@@ -1113,7 +1087,7 @@ class PodsAIInference(ModelInference):  # Inherit from ModelInference
                 require_n_positive_segments=require_n,
                 use_strict_require_n=self.use_strict_require_n,
                 report_local_counts=report_local_counts,
-                require_local_positive=split_thresholds_active,
+                require_local_positive=thresholds_configured,
             )
 
             return {
@@ -1138,7 +1112,7 @@ class PodsAIInference(ModelInference):  # Inherit from ModelInference
 
         # Filter for positive (whale) predictions with confidence above threshold.
         positive_mask = [
-            class_id not in self.negative_class_ids and conf >= local_threshold
+            class_id not in self.negative_class_ids and conf >= segment_threshold
             for class_id, conf in zip(local_predictions, local_confidences)
         ]
 
@@ -1157,7 +1131,7 @@ class PodsAIInference(ModelInference):  # Inherit from ModelInference
         for class_id, conf, event_id in zip(
             local_predictions, local_confidences, event_ids
         ):
-            if event_id is None or class_id in self.negative_class_ids or conf < local_threshold:
+            if event_id is None or class_id in self.negative_class_ids or conf < segment_threshold:
                 continue
             class_event_confidences.setdefault(class_id, {}).setdefault(
                 event_id, []
@@ -1173,10 +1147,10 @@ class PodsAIInference(ModelInference):  # Inherit from ModelInference
         class_votes = {
             class_id: confidences
             for class_id, confidences in class_votes.items()
-            if float(np.mean(confidences)) >= global_threshold
+            if float(np.mean(confidences)) >= aggregation_threshold
             and _meets_segment_count(
                 [
-                    predicted_id == class_id and confidence >= local_threshold
+                    predicted_id == class_id and confidence >= segment_threshold
                     for predicted_id, confidence in zip(local_predictions, local_confidences)
                 ],
                 require_n,

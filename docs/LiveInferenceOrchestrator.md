@@ -93,35 +93,40 @@ Example PODS-AI inference configuration:
 
 ```yaml
 model_hf_repo_id: "davethaler/whale-call-detector"
-pred_local_threshold: 0.5
-pred_global_threshold: 0.5
+segment_threshold: 0.5
+aggregation_threshold: 0.5
 require_n_positive_segments: 2
 use_strict_require_n: false
 aggregation_strategy: mean_thresholded
 ```
 
-`pred_local_threshold` controls local qualification and selects scores for
-`mean_thresholded`. `pred_global_threshold` qualifies positive classes using the
+`segment_threshold` controls local qualification and selects scores for
+`mean_thresholded`. `aggregation_threshold` qualifies positive classes using the
 selected strategy's clip score. These thresholds and the require-N gate do not
 change `aggregation_strategy`.
 
-`default` retains its event counting, class ordering, and confidence statistics.
-`min_num_positive_calls_threshold` still controls its scaled event requirement,
-including when split thresholds or require-N are configured. Each omitted split
-threshold falls back to the resolved per-call `threshold`. `mean_thresholded`
-and `mean_top_k` retain their configured `segment_threshold` and
-`aggregation_threshold` when the corresponding split threshold is omitted.
+`segment_threshold` and `aggregation_threshold` are the single canonical pair
+for every PODS-AI strategy. Omitted or `None` values fall back to the resolved
+per-call `threshold` (normally 0.5). `default` retains event counting, class
+ordering, and confidence statistics; `min_num_positive_calls_threshold` still
+controls its scaled event requirement when thresholds or require-N are set.
+
+At the config boundary, `predLocalThreshold` / `predGlobalThreshold` and the
+older `pred_local_threshold` / `pred_global_threshold` spellings map directly
+to the canonical pair. Within one config block, canonical names win aliases.
+Top-level settings win settings nested under `global_prediction`. The model
+stores only `segment_threshold` and `aggregation_threshold`.
 
 `require_n_positive_segments` is an additional independent per-positive-class
 gate. `None` or `0` disables it; negative values are rejected. For N > 0,
 `use_strict_require_n: true` requires consecutive qualifying segments; `false`
-counts qualifying segments anywhere in the clip. Configuring either split
+counts qualifying segments anywhere in the clip. Configuring either
 threshold still requires local evidence for each positive class. `default`
 continues to require its existing events even if N is disabled.
 
 `numLocalPositives` sums qualifying segments across all positive classes. It is
 added to metadata only when inference supplies `num_local_positives`, which
-occurs when a split threshold or N > 0 is configured. Otherwise the count is
+occurs when an explicit threshold or N > 0 is configured. Otherwise the count is
 logged without adding the metadata field.
 
 ## GitHub CI configuration

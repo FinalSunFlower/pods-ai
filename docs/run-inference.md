@@ -22,7 +22,7 @@ usage: python run_inference.py [wav_file]
        [--end-timestamp-str YYYY_MM_DD_HH_MM_SS_PST | --start-timestamp-utc YYYY-MM-DDTHH:MM:SSZ]
        [--set {training,testing}]
        [--model {podsai,orcahello}] [--type {ast,wav2vec2}] [--model-path PATH]
-       [--pred-local-threshold FLOAT] [--pred-global-threshold FLOAT]
+       [--segment-threshold FLOAT] [--aggregation-threshold FLOAT]
        [--require-n-positive-segments N]
        [--use-strict-require-n | --no-use-strict-require-n]
 ```
@@ -37,8 +37,8 @@ usage: python run_inference.py [wav_file]
 | `--model` | Model type: `podsai` (default) or `orcahello` |
 | `--type` | PODS-AI model variant used with `--model podsai`: `ast` (default) or `wav2vec2` (older model variant). These map to the currently pinned revisions in `src/run_inference.py` |
 | `--model-path` | Path to model directory, HuggingFace Hub model ID, or PODS-AI ONNX file. Defaults to `orcasound/orcahello-srkw-detector-v1` for `orcahello`; defaults to `davethaler/whale-call-detector` for `podsai` |
-| `--pred-local-threshold` | Optional PODS-AI local segment qualification threshold. Defaults to the model's `threshold` value |
-| `--pred-global-threshold` | Optional PODS-AI threshold for positive clip qualification. Defaults to the model's `threshold` value |
+| `--segment-threshold` | Optional PODS-AI local segment qualification threshold. Defaults to the model's `threshold` value |
+| `--aggregation-threshold` | Optional PODS-AI threshold for positive clip qualification. Defaults to the model's `threshold` value |
 | `--require-n-positive-segments` | Additional per-class segment count gate; 0 disables it |
 | `--use-strict-require-n` / `--no-use-strict-require-n` | Require N consecutive qualifying segments or count N anywhere in the clip. Strict mode is the default when the count is enabled |
 
@@ -91,10 +91,12 @@ class that independently meets the evidence threshold. The legacy
 Split thresholds and require-N are independent of the aggregation strategy.
 `default` retains its event-count requirement, class ordering, and confidence
 statistics, including when these options are supplied. It uses
-`pred_local_threshold` for local qualification and `pred_global_threshold` for
+`segment_threshold` for local qualification and `aggregation_threshold` for
 positive clip qualification; each omitted cutoff falls back to the resolved
-per-call `threshold`. The probability strategies retain `segment_threshold` and
-`aggregation_threshold` when the corresponding split threshold is omitted.
+per-call `threshold`. These are the only stage-specific threshold parameters on
+the model and Python API. The issue's `--pred-local-threshold` and `--pred-global-threshold`
+flags remain aliases of `--segment-threshold` and `--aggregation-threshold`;
+both spellings forward the same canonical keyword arguments.
 
 `require_n_positive_segments` adds a per-positive-class count gate when N > 0;
 `None` or `0` disables it and negative values are rejected. It never replaces

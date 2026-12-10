@@ -65,8 +65,6 @@ def test_onnx_factory_forwards_extractor_and_revision():
     ("mean_top_k", 2),
     ("segment_threshold", 0.5),
     ("aggregation_threshold", 0.5),
-    ("pred_local_threshold", 0.6),
-    ("pred_global_threshold", 0.5),
     ("require_n_positive_segments", 2),
     ("use_strict_require_n", False),
 ])

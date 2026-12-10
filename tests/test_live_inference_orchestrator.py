@@ -35,8 +35,8 @@ def test_load_model_forwards_aggregation_and_split_threshold_options() -> None:
         "model_hf_repo_id": "example/model",
         "threshold": 0.4,
         "min_num_positive_calls_threshold": 5,
-        "pred_local_threshold": 0.6,
-        "pred_global_threshold": 0.5,
+        "segment_threshold": 0.6,
+        "aggregation_threshold": 0.5,
         "require_n_positive_segments": 2,
         "use_strict_require_n": False,
         "aggregation_strategy": "mean_thresholded",
@@ -50,11 +50,43 @@ def test_load_model_forwards_aggregation_and_split_threshold_options() -> None:
     assert kwargs["model_path"] == "example/model"
     assert kwargs["threshold"] == 0.4
     assert kwargs["min_num_positive_calls_threshold"] == 5
-    assert kwargs["pred_local_threshold"] == 0.6
-    assert kwargs["pred_global_threshold"] == 0.5
+    assert kwargs["segment_threshold"] == 0.6
+    assert kwargs["aggregation_threshold"] == 0.5
     assert kwargs["require_n_positive_segments"] == 2
     assert kwargs["use_strict_require_n"] is False
     assert kwargs["aggregation_strategy"] == "mean_thresholded"
+
+
+@pytest.mark.parametrize("local_key,global_key", [
+    ("predLocalThreshold", "predGlobalThreshold"),
+    ("pred_local_threshold", "pred_global_threshold"),
+])
+@pytest.mark.parametrize("nested", [False, True])
+def test_load_model_maps_threshold_aliases_to_canonical_names(local_key, global_key, nested):
+    """Compatibility spellings are consumed at the config boundary only."""
+    options = {local_key: 0.6, global_key: 0.8}
+    config = {"global_prediction": options} if nested else options
+    with patch.object(orchestrator, "get_model_inference") as loader:
+        orchestrator.load_model(config, Mock())
+    kwargs = loader.call_args.kwargs
+    assert kwargs["segment_threshold"] == 0.6
+    assert kwargs["aggregation_threshold"] == 0.8
+    assert local_key not in kwargs
+    assert global_key not in kwargs
+
+
+def test_load_model_threshold_precedence():
+    """Top-level canonical names win aliases and nested threshold settings."""
+    config = {
+        "segment_threshold": 0.7,
+        "predLocalThreshold": 0.6,
+        "predGlobalThreshold": 0.8,
+        "global_prediction": {"segment_threshold": 0.4, "aggregation_threshold": 0.3},
+    }
+    with patch.object(orchestrator, "get_model_inference") as loader:
+        orchestrator.load_model(config, Mock())
+    assert loader.call_args.kwargs["segment_threshold"] == 0.7
+    assert loader.call_args.kwargs["aggregation_threshold"] == 0.8
 
 
 def test_process_range_downloads_and_processes_clips(tmp_path) -> None:
