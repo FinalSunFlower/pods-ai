@@ -58,6 +58,9 @@ def _make_podsai_model_mock(num_local: int = 10) -> MagicMock:
     }
     mock_model.label2id = {v: k for k, v in mock_model.id2label.items()}
     mock_model.threshold = 0.5
+    mock_model.pred_local_threshold = None
+    mock_model.aggregation_strategy = "default"
+    mock_model.segment_threshold = 0.5
 
     # Simulate most windows predicting "resident" (1) with confidence above threshold,
     # and a few predicting "water" (0) with confidence below threshold.
@@ -1476,3 +1479,60 @@ def test_cli_forwards_split_threshold_options(tmp_path):
         assert load_model.call_args.kwargs["use_strict_require_n"] is False
     finally:
         Path(wav_path).unlink(missing_ok=True)
+
+
+@pytest.mark.parametrize("strategy,local_threshold,segment_threshold,expected_count", [
+    ("default", 0.9, 0.5, 0),
+    ("mean_thresholded", None, 0.9, 0),
+    ("mean_top_k", None, 0.9, 0),
+    ("mean_top_k", 0.9, 0.5, 0),
+    ("mean_thresholded", None, None, 2),
+    ("default", None, 0.9, 2),
+    ("mean_top_k", 0.0, 0.9, 2),
+])
+def test_reported_positive_segments_use_effective_local_threshold(
+    tmp_path, strategy, local_threshold, segment_threshold, expected_count,
+):
+    """Reported segment details follow the same threshold precedence as predict()."""
+    from run_inference import run_inference
+
+    wav_path = tmp_path / "clip.wav"
+    sf.write(wav_path, np.zeros(16000, dtype=np.float32), 16000)
+    model = _make_podsai_model_mock()
+    model.pred_local_threshold = local_threshold
+    model.aggregation_strategy = strategy
+    model.segment_threshold = segment_threshold
+    model.predict.return_value.update(
+        local_predictions=[1, 1], local_confidences=[0.6, 0.6]
+    )
+
+    result = run_inference(str(wav_path), inference_model=model)
+
+    assert result["positive_segments_count"] == expected_count
+    assert len(result["positive_segments"]) == expected_count
+
+
+def test_cli_local_threshold_excludes_segments_below_threshold(tmp_path):
+    """The CLI reports no positives below an explicitly configured local cutoff."""
+    from run_inference import main
+
+    wav_path = tmp_path / "clip.wav"
+    sf.write(wav_path, np.zeros(16000, dtype=np.float32), 16000)
+    model = _make_podsai_model_mock()
+    model.pred_local_threshold = 0.9
+    model.predict.return_value.update(
+        local_predictions=[1, 1], local_confidences=[0.6, 0.6]
+    )
+
+    with patch("sys.argv", [
+        "run_inference.py", str(wav_path), "--pred-local-threshold", "0.9",
+    ]), patch("run_inference.get_model_inference", return_value=model) as loader, patch(
+        "run_inference.print_results"
+    ) as print_results:
+        assert main() == 0
+
+    assert model.threshold == 0.5
+    assert loader.call_args.kwargs["pred_local_threshold"] == 0.9
+    result = print_results.call_args.args[0]
+    assert result["positive_segments_count"] == 0
+    assert result["positive_segments"] == []

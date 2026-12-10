@@ -361,13 +361,18 @@ def run_inference(wav_path: str, model_type: str = "podsai",
                 else []
             )
         global_confidence = float(result.get("global_confidence", 0.0))
+        local_threshold = getattr(model, "pred_local_threshold", None)
+        if local_threshold is None and getattr(model, "aggregation_strategy", "default") != "default":
+            local_threshold = getattr(model, "segment_threshold", None)
+        if local_threshold is None:
+            local_threshold = getattr(model, "threshold", None)
         positive_segments_count, positive_segments = calculate_positive_segments(
             local_predictions=local_predictions,
             local_confidences=local_confidences,
             hop_duration=hop_duration,
             segment_duration=segment_duration,
             id2label=id2label,
-            threshold=getattr(model, "threshold", None),
+            threshold=local_threshold,
             start_time_utc=start_time_utc,
         )
 
