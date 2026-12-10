@@ -1708,3 +1708,41 @@ def test_predict_threshold_precedence_and_local_qualification(
     if expected_count is not None:
         assert result["num_local_positives"] == expected_count
         assert result["global_detection"] is expected_positive
+
+
+@pytest.mark.parametrize("split_thresholds,expected_positive", [
+    ({}, False),
+    ({"pred_local_threshold": 0.5}, False),
+    ({"pred_global_threshold": 0.5}, False),
+    ({"pred_local_threshold": 0.5, "pred_global_threshold": 0.5}, True),
+])
+def test_predict_per_call_threshold_fallback_with_require_n(
+    split_thresholds, expected_positive, mock_feature_extractor,
+    mock_podsai_model, tmp_path,
+):
+    """The per-call threshold overrides fallbacks while preserving explicit cutoffs."""
+    probabilities = torch.tensor([[0.3, 0.7, 0, 0, 0, 0, 0, 0]])
+    mock_podsai_model.side_effect = lambda **kwargs: Mock(
+        logits=torch.log(probabilities).repeat(kwargs["input_values"].shape[0], 1)
+    )
+    with patch("podsai_inference.AutoFeatureExtractor") as extractor, patch(
+        "podsai_inference.AutoModelForAudioClassification"
+    ) as model_loader:
+        extractor.from_pretrained.return_value = mock_feature_extractor
+        model_loader.from_pretrained.return_value = mock_podsai_model
+        model = PodsAIInference(
+            "test-model-path", device="cpu", threshold=0.5,
+            require_n_positive_segments=2, **split_thresholds,
+        )
+
+    audio_path = tmp_path / "per_call_threshold.wav"
+    sf.write(audio_path, np.zeros(5 * 16000, dtype=np.float32), 16000)
+
+    assert model.predict(str(audio_path))["global_detection"]
+    result = model.predict(str(audio_path), threshold=0.9)
+
+    assert result["global_detection"] is expected_positive
+    assert result["num_local_positives"] == (
+        2 if "pred_local_threshold" in split_thresholds else 0
+    )
+    assert model.threshold == 0.5

@@ -1101,9 +1101,9 @@ class PodsAIInference(ModelInference):  # Inherit from ModelInference
             segment_threshold = self.segment_threshold
             aggregation_threshold = self.aggregation_threshold
             if self.aggregation_strategy == "default" or segment_threshold is None:
-                segment_threshold = self.threshold
+                segment_threshold = threshold
             if self.aggregation_strategy == "default" or aggregation_threshold is None:
-                aggregation_threshold = self.threshold
+                aggregation_threshold = threshold
             if self.pred_local_threshold is not None:
                 segment_threshold = self.pred_local_threshold
             if self.pred_global_threshold is not None:

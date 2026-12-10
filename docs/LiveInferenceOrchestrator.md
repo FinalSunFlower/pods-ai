@@ -113,13 +113,18 @@ activates continuous aggregation and ignores `min_num_positive_calls_threshold`.
 For `mean_thresholded` and `mean_top_k`, count-only configurations preserve
 `segment_threshold` and `aggregation_threshold`. The `default` strategy uses
 the legacy `threshold` as the fallback for each omitted split threshold.
-`require_n_positive_segments` is disabled unless configured. When enabled,
-`use_strict_require_n: true` requires consecutive qualifying segments; `false`
-counts qualifying segments anywhere in the clip. The legacy
+Configuring either split threshold enforces at least one qualifying segment per
+positive class, even when `require_n_positive_segments` is omitted or zero.
+When configured, `require_n_positive_segments` is evaluated independently for
+each positive class. `use_strict_require_n: true` requires consecutive qualifying
+segments; `false` counts qualifying segments anywhere in the clip. The legacy
 `min_num_positive_calls_threshold` controls only the legacy default event-count
-path when all three opt-in settings are omitted. The result's
-`num_local_positives` value is logged and stored
-as `numLocalPositives` in metadata.
+path when all three opt-in settings are omitted.
+
+`numLocalPositives` sums qualifying segments across all positive classes. It is
+added to metadata only when the inference result provides `num_local_positives`,
+which occurs when split thresholds or `require_n_positive_segments` are enabled.
+In legacy fallback mode, the count is logged without adding the metadata field.
 
 ## GitHub CI configuration
 
