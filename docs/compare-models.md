@@ -93,7 +93,7 @@ existing aggregation variants. Append comma-separated options to compare split
 thresholds and segment counting:
 
 ```text
-NAME=STRATEGY[:TOP_K],segment_threshold=FLOAT,aggregation_threshold=FLOAT,require_n_positive_segments=N,use_strict_require_n=true|false
+NAME=STRATEGY[:TOP_K],segment_threshold=FLOAT,aggregation_threshold=FLOAT,min_num_positive_calls_threshold=COUNT,require_n_positive_segments=N,use_strict_require_n=true|false
 ```
 
 For example, compare the existing aggregation paths with consecutive and
@@ -102,6 +102,7 @@ non-consecutive two-segment gates:
 ```bash
 python src/compare_models.py --models podsai \
     --podsai-variant default \
+    --podsai-variant "events3=default,min_num_positive_calls_threshold=3" \
     --podsai-variant thresholded=mean_thresholded \
     --podsai-variant top3=mean_top_k:3 \
     --podsai-variant "consecutive=default,segment_threshold=0.6,aggregation_threshold=0.5,require_n_positive_segments=2,use_strict_require_n=true" \
@@ -130,13 +131,17 @@ a separate model list; repeat a model's variant option for multiple configuratio
 `--use-strict-require-n`. Both set the same Python boolean. YAML configs use
 `use_strict_require_n: false` or `true`.
 
-For `default`, `min_num_positive_calls_threshold` (normally 2) caps the scaled
-event requirement: `min(max(1, ceil(segment_count/10)), configured_cap)`. A
+For `default`, `min_num_positive_calls_threshold` (a positive integer, default 2)
+caps the scaled minimum event requirement: `min(max(1, ceil(segment_count/10)), configured_cap)`. A
 positive run of length L contributes `ceil(L/2)` events, so two adjacent
 positives count once but three consecutive positives count twice. The optional
 require-N gate counts segments per class, not events, and never replaces that
-requirement. The event cap is configurable in the Python API and orchestrator
-config, independently of require-N.
+requirement. The cap limits the required minimum, not the number of events
+counted; increasing it beyond `ceil(segment_count/10)` has no further effect.
+The example above compares a three-event requirement on 60-second clips without
+adding a segment gate. The cap is also configurable in the Python API and
+orchestrator config. Probability strategies do not use this event requirement.
+See the [event/segment examples](LiveInferenceOrchestrator.md#example-configuration).
 
 ### Inference contract
 

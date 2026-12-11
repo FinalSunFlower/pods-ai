@@ -1901,3 +1901,41 @@ def test_default_event_requirement_is_distinct_from_segment_gate(
     result = predict_default_segments(segments, require_n_positive_segments=1)
     assert result["global_detection"] is detected
     assert result["num_local_positives"] == sum(sequence)
+
+
+@pytest.mark.parametrize("sequence,event_cap,ungated,strict,anywhere", [
+    ([1, 1], 1, True, True, True),
+    ([1, 1], 2, False, False, False),
+    ([1, 0, 1], 2, True, False, True),
+    ([1, 1, 1], 2, True, True, True),
+    ([1, 0, 1], 3, False, False, False),
+    ([1, 1, 0, 1, 1], 2, True, True, True),
+    ([1, 2, 1, 2], 2, True, False, True),
+])
+def test_comparison_event_cap_and_segment_gate_are_independent(
+    sequence, event_cap, ungated, strict, anywhere, predict_default_segments,
+):
+    """Exercise parsed event caps through real aggregation on a 29-segment clip."""
+    from compare_models import parse_podsai_variant
+
+    _, options = parse_podsai_variant(
+        f"events=default,min_num_positive_calls_threshold={event_cap},"
+        "segment_threshold=0.5,aggregation_threshold=0.5"
+    )
+    sequence = sequence + [0] * (29 - len(sequence))
+    segments = []
+    for class_id in sequence:
+        probabilities = [0.0] * 8
+        probabilities[class_id] = 0.8
+        probabilities[0 if class_id else 1] = 0.2
+        segments.append(probabilities)
+
+    baseline = predict_default_segments(segments, **options)
+    assert baseline["global_detection"] is ungated
+    for strict_mode, expected in [(True, strict), (False, anywhere)]:
+        result = predict_default_segments(
+            segments, **options, require_n_positive_segments=2,
+            use_strict_require_n=strict_mode,
+        )
+        assert result["global_detection"] is expected
+        assert result["num_local_positives"] == sum(value > 0 for value in sequence)

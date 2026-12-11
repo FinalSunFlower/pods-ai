@@ -99,7 +99,8 @@ the model and Python API, with CLI flags `--segment-threshold` and
 
 `require_n_positive_segments` adds a per-positive-class count gate when N > 0;
 `None` or `0` disables it and negative values are rejected. It never replaces
-`default`'s `min_num_positive_calls_threshold` event requirement.
+`default`'s scaled minimum event requirement, whose cap is
+`min_num_positive_calls_threshold`. See the [event/segment examples](LiveInferenceOrchestrator.md#example-configuration).
 `--no-use-strict-require-n` counts qualifying segments anywhere in the clip;
 strict mode requires a consecutive run. Split mode requires local evidence even
 with N omitted or zero. Without a stricter cutoff or count gate, `default`,

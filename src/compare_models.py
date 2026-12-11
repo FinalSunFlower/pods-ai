@@ -396,6 +396,7 @@ def parse_podsai_variant(spec: str) -> tuple[str, Optional[dict]]:
         "segment_threshold": float,
         "aggregation_threshold": float,
         "require_n_positive_segments": int,
+        "min_num_positive_calls_threshold": int,
     }
     allowed_options = {*option_types, "use_strict_require_n"}
     for option in options.split(",") if separator else []:
@@ -414,7 +415,9 @@ def parse_podsai_variant(spec: str) -> tuple[str, Optional[dict]]:
                 parsed_value = option_types[key](value)
             except ValueError as exc:
                 raise ValueError(f"invalid value for {key!r}: {value!r}") from exc
-            if key.endswith("threshold") and not 0.0 <= parsed_value <= 1.0:
+            if key == "min_num_positive_calls_threshold" and parsed_value <= 0:
+                raise ValueError("min_num_positive_calls_threshold must be positive")
+            if key in {"segment_threshold", "aggregation_threshold"} and not 0.0 <= parsed_value <= 1.0:
                 raise ValueError(f"{key} must be between 0 and 1")
             if key == "require_n_positive_segments" and parsed_value < 0:
                 raise ValueError("require_n_positive_segments must be non-negative")
@@ -850,7 +853,8 @@ def main() -> int:
             "Use '--podsai-variant default' to include "
             "the default config in the comparison. "
             "Append segment_threshold, aggregation_threshold, "
-            "require_n_positive_segments, and use_strict_require_n options "
+            "min_num_positive_calls_threshold, require_n_positive_segments, "
+            "and use_strict_require_n options "
             "after commas. Example: strict=mean_thresholded,"
             "segment_threshold=0.6,aggregation_threshold=0.5,"
             "require_n_positive_segments=2,use_strict_require_n=true."

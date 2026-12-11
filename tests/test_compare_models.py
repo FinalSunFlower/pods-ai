@@ -1522,7 +1522,7 @@ class TestMainCLI:
             "--podsai-variant", "default",
             "--podsai-variant", "thresholded=mean_thresholded",
             "--podsai-variant", "top3=mean_top_k:3",
-            "--podsai-variant", "strict2=default,segment_threshold=0.6,aggregation_threshold=0.5,require_n_positive_segments=2,use_strict_require_n=false",
+            "--podsai-variant", "strict2=default,segment_threshold=0.6,aggregation_threshold=0.5,min_num_positive_calls_threshold=3,require_n_positive_segments=2,use_strict_require_n=false",
             "--max-samples", "1",
         ]
 
@@ -1567,6 +1567,7 @@ class TestMainCLI:
                 aggregation_strategy="default",
                 segment_threshold=0.6,
                 aggregation_threshold=0.5,
+                min_num_positive_calls_threshold=3,
                 require_n_positive_segments=2,
                 use_strict_require_n=False,
             ),
@@ -1590,6 +1591,13 @@ class TestMainCLI:
             (
                 "default",
                 ("default", None),
+            ),
+            (
+                "events3=default,min_num_positive_calls_threshold=3",
+                (
+                    "events3",
+                    {"aggregation_strategy": "default", "min_num_positive_calls_threshold": 3},
+                ),
             ),
             (
                 "thresholded=mean_thresholded",
@@ -1645,6 +1653,12 @@ class TestMainCLI:
             "top_invalid=mean_top_k:abc",
             "strict=default,use_strict_require_n=maybe",
             "count=default,require_n_positive_segments=-1",
+            "events=default,min_num_positive_calls_threshold=0",
+            "events=default,min_num_positive_calls_threshold=-1",
+            "events=default,min_num_positive_calls_threshold=2.5",
+            "events=default,min_num_positive_calls_threshold=true",
+            "events=default,min_num_positive_calls_threshold=",
+            "events=default,min_num_positive_calls_threshold=2,min_num_positive_calls_threshold=3",
             "threshold=default,aggregation_threshold=1.1",
             "old=default,pred_local_threshold=0.6",
             "old=default,pred_global_threshold=0.5",

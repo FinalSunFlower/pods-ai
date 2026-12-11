@@ -95,9 +95,10 @@ Example PODS-AI inference configuration:
 model_hf_repo_id: "davethaler/whale-call-detector"
 segment_threshold: 0.5
 aggregation_threshold: 0.5
+min_num_positive_calls_threshold: 2
 require_n_positive_segments: 2
 use_strict_require_n: false
-aggregation_strategy: mean_thresholded
+aggregation_strategy: default
 ```
 
 `segment_threshold` controls local qualification and selects scores for
@@ -115,11 +116,19 @@ Top-level settings win settings nested under `global_prediction`, including
 explicit `None` values. Use only the canonical threshold names shown above.
 The model stores only `segment_threshold` and `aggregation_threshold`.
 
-`min_num_positive_calls_threshold` (default 2) caps default's scaled event
-requirement at `min(max(1, ceil(segment_count/10)), configured_cap)`.
-Two adjacent positive segments count as one event; a run of L positives counts
-as `ceil(L/2)` events. This is distinct from the additional per-class segment
-count below.
+`min_num_positive_calls_threshold` (default 2) caps the minimum event count
+required by `default`: `min(max(1, ceil(segment_count/10)), configured_cap)`.
+It does not cap the number of events counted. Two adjacent positive segments
+count as one event; a run of L positives counts as `ceil(L/2)` events. Other
+aggregation strategies do not use this event requirement.
+
+For a 60-second clip (29 segments), `R,R` followed by background satisfies a
+two-segment gate but supplies only one event, so `default` with event cap 2
+rejects it. `R,background,R` supplies two events and passes an anywhere N=2
+gate, but fails a consecutive N=2 gate. The controls cannot replace each other;
+leave require-N unset to retain the existing event rule alone. Event boundaries
+are shared across positive classes; each class supplies at most one vote per
+event, with the existing mixed-class fallback retained.
 
 `require_n_positive_segments` is an additional independent per-positive-class
 gate. `None` or `0` disables it; negative values are rejected. For N > 0,
