@@ -129,6 +129,14 @@ def prediction_to_label(prediction: Any, id2label: Optional[dict[int, str]]) -> 
     return str(prediction)
 
 
+def get_effective_local_threshold(model: Any) -> float | None:
+    """Use the configured segment threshold, falling back to the model threshold."""
+    threshold = getattr(model, "segment_threshold", None)
+    if threshold is None:
+        threshold = getattr(model, "threshold", None)
+    return threshold
+
+
 def calculate_positive_segments(
     local_predictions: list[Any],
     local_confidences: list[Any],
@@ -361,9 +369,7 @@ def run_inference(wav_path: str, model_type: str = "podsai",
                 else []
             )
         global_confidence = float(result.get("global_confidence", 0.0))
-        local_threshold = getattr(model, "segment_threshold", None)
-        if local_threshold is None:
-            local_threshold = getattr(model, "threshold", None)
+        local_threshold = get_effective_local_threshold(model)
         positive_segments_count, positive_segments = calculate_positive_segments(
             local_predictions=local_predictions,
             local_confidences=local_confidences,

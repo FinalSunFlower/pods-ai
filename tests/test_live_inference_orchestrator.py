@@ -389,6 +389,118 @@ def test_build_cosmosdb_metadata_without_fallback_name_uses_id() -> None:
     assert location["latitude"] is None
 
 
+@pytest.mark.parametrize("probabilities,expected_count", [
+    ([[0.4, 0.3, 0.3, 0.0]], 0),
+    ([[0.6, 0.2, 0.2, 0.0]], 1),
+    ([[0.49, 0.3, 0.21, 0.0]], 0),
+    ([[0.1, 0.8, 0.1, 0.0], [0.1, 0.1, 0.8, 0.0]], 0),
+    ([[0.5, 0.3, 0.2, 0.0]], 1),
+    ([[0.45, 0.1, 0.05, 0.4]], 1),
+    ([[0.6, 0.1, 0.1, 0.2], [0.2, 0.1, 0.1, 0.6]], 2),
+])
+@pytest.mark.parametrize("segment_threshold", [None, 0.5])
+def test_process_clip_fallback_counts_qualified_segments(
+    probabilities, expected_count, segment_threshold,
+) -> None:
+    model = Mock(spec=["predict", "id2label", "threshold", "segment_threshold"])
+    model.id2label = {0: "resident", 1: "water", 2: "other", 3: "transient"}
+    model.threshold = 0.5
+    model.segment_threshold = segment_threshold
+    # PODS-AI confidence is whale-call likelihood, summing positive classes.
+    result = {
+        "global_prediction_label": "water",
+        "global_confidence": 0.3,
+        "global_detection": False,
+        "local_predictions": [max(range(4), key=p.__getitem__) for p in probabilities],
+        "local_confidences": [1.0 - (p[1] + p[2]) for p in probabilities],
+    }
+    model.predict.return_value = result
+    config = {
+        "hls_hydrophone_id": "rpi_orcasound_lab",
+        "delete_local_wavs": False,
+        "upload_to_azure": False,
+    }
+    logger = Mock()
+    with patch.dict("sys.modules", {"spectrogram_visualizer": Mock()}):
+        orchestrator._process_clip(
+            "clip.wav", "2026_01_01_00_00_00", model, config, None, None, logger, "model"
+        )
+
+    assert any(
+        f"numLocalPositives={expected_count}" in call.args[0]
+        for call in logger.info.call_args_list
+    )
+    assert "num_local_positives" not in result
+
+
+@pytest.mark.parametrize("base_threshold,segment_threshold,expected_count", [
+    (0.8, None, 0),
+    (0.8, 0.5, 1),
+    (0.5, 0.9, 0),
+    (0.5, 0.0, 1),
+])
+def test_process_clip_fallback_uses_effective_local_threshold(
+    base_threshold, segment_threshold, expected_count,
+) -> None:
+    model = Mock(spec=["predict", "id2label", "threshold", "segment_threshold"])
+    model.id2label = {0: "resident"}
+    model.threshold = base_threshold
+    model.segment_threshold = segment_threshold
+    model.predict.return_value = {
+        "global_prediction_label": "water",
+        "global_detection": False,
+        "local_predictions": [0],
+        "local_confidences": [0.6],
+    }
+    config = {
+        "hls_hydrophone_id": "rpi_orcasound_lab",
+        "delete_local_wavs": False,
+        "upload_to_azure": False,
+    }
+    logger = Mock()
+    with patch.dict("sys.modules", {"spectrogram_visualizer": Mock()}):
+        orchestrator._process_clip(
+            "clip.wav", "2026_01_01_00_00_00", model, config, None, None, logger, "model"
+        )
+    assert any(
+        f"numLocalPositives={expected_count}" in call.args[0]
+        for call in logger.info.call_args_list
+    )
+
+
+@pytest.mark.parametrize("producer_count", [0, 7])
+def test_process_clip_never_recomputes_producer_count(producer_count) -> None:
+    model = Mock(spec=["predict", "id2label"])
+    model.id2label = {0: "resident"}
+    result = {
+        "global_prediction_label": "water",
+        "global_detection": False,
+        "num_local_positives": producer_count,
+        "local_predictions": [0],
+        "local_confidences": [0.6],
+    }
+    model.predict.return_value = result
+    config = {
+        "hls_hydrophone_id": "rpi_orcasound_lab",
+        "delete_local_wavs": False,
+        "upload_to_azure": False,
+    }
+    logger = Mock()
+    with patch.dict("sys.modules", {"spectrogram_visualizer": Mock()}), patch.object(
+        orchestrator, "count_positive_segments"
+    ) as fallback, patch.object(orchestrator, "get_effective_local_threshold") as resolve:
+        orchestrator._process_clip(
+            "clip.wav", "2026_01_01_00_00_00", model, config, None, None, logger, "model"
+        )
+    fallback.assert_not_called()
+    resolve.assert_not_called()
+    assert result["num_local_positives"] == producer_count
+    assert any(
+        f"numLocalPositives={producer_count}" in call.args[0]
+        for call in logger.info.call_args_list
+    )
+
+
 def test_process_clip_passes_configured_hydrophone_name() -> None:
     """The configured hydrophone name should be passed to the Azure upload."""
     model = Mock()

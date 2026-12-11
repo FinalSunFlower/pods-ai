@@ -17,7 +17,11 @@ from model_inference import get_model_inference
 from model_revisions import LATEST_PODSAI_MODEL_REVISION
 from orca_hls import get_date_range_stream
 from pytz import timezone as pytz_tz
-from run_inference import build_tags_list
+from run_inference import (
+    build_tags_list,
+    calculate_positive_segments,
+    get_effective_local_threshold,
+)
 
 
 AZURE_STORAGE_ACCOUNT_NAME = "livemlaudiospecstorage"
@@ -394,14 +398,21 @@ def count_positive_segments(
     result: dict[str, Any],
     id2label: Optional[dict[int, str]] = None,
     negative_labels: Optional[set[str]] = None,
+    threshold: float | None = None,
 ) -> int:
-    """Count local predictions that map to positive (non-background) labels."""
+    """Count positive-labeled segments meeting the effective local threshold."""
     local_predictions = result.get("local_predictions", [])
-    count = 0
-    for local_prediction in local_predictions:
-        label = prediction_to_label(local_prediction, id2label)
-        if is_positive_label(label, negative_labels=negative_labels):
-            count += 1
+    if not local_predictions:
+        return 0
+    count, _ = calculate_positive_segments(
+        local_predictions=local_predictions,
+        local_confidences=result.get("local_confidences", []),
+        hop_duration=0.0,
+        segment_duration=0.0,
+        id2label=id2label,
+        negative_labels=negative_labels,
+        threshold=threshold,
+    )
     return count
 
 
@@ -432,12 +443,14 @@ def _process_clip(
         id2label,
     )
     global_confidence = float(result.get("global_confidence", 0.0))
-    positive_segments = int(
-        result.get(
-            "num_local_positives",
-            count_positive_segments(result, id2label=id2label),
+    if "num_local_positives" in result:
+        positive_segments = int(result["num_local_positives"])
+    else:
+        positive_segments = count_positive_segments(
+            result,
+            id2label=id2label,
+            threshold=get_effective_local_threshold(model),
         )
-    )
     detected = bool(
         result.get(
             "global_detection",
