@@ -212,6 +212,8 @@ def aggregate_probability_predictions(
             class_confidences[cid] = 0.0
             continue
 
+        # Raw class probability used for qualification
+        # and ranking.
         aggregation_scores[cid] = float(
             np.mean(probabilities[selected_indices])
         )

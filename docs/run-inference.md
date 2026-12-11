@@ -94,9 +94,8 @@ statistics, including when these options are supplied. It uses
 `segment_threshold` for local qualification and `aggregation_threshold` for
 positive clip qualification; each omitted cutoff falls back to the resolved
 per-call `threshold`. These are the only stage-specific threshold parameters on
-the model and Python API. The issue's `--pred-local-threshold` and `--pred-global-threshold`
-flags remain aliases of `--segment-threshold` and `--aggregation-threshold`;
-both spellings forward the same canonical keyword arguments.
+the model and Python API, with CLI flags `--segment-threshold` and
+`--aggregation-threshold`.
 
 `require_n_positive_segments` adds a per-positive-class count gate when N > 0;
 `None` or `0` disables it and negative values are rejected. It never replaces
@@ -106,7 +105,15 @@ strict mode requires a consecutive run. Split mode requires local evidence even
 with N omitted or zero. Without a stricter cutoff or count gate, `default`,
 `default` with split thresholds of 0.5, and `default` with N=0 produce identical
 predictions and confidence scores when `threshold=0.5`. These options are not
-supported with ONNX models.
+currently supported with ONNX models.
+
+The standalone boolean flags follow argparse's positive/negative flag convention.
+For comparison variants, the same setting is an embedded key/value option:
+`--no-use-strict-require-n` is equivalent to
+`--podsai-variant "anywhere=default,require_n_positive_segments=2,use_strict_require_n=false"`
+when both commands use N=2. The positive flag corresponds to `true`; omitting
+the setting keeps strict mode enabled when N > 0. YAML uses boolean `false` or
+`true`, rather than the strings `"false"` or `"true"`.
 
 ## Compatibility / Migration
 

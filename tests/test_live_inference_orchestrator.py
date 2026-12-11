@@ -57,36 +57,32 @@ def test_load_model_forwards_aggregation_and_split_threshold_options() -> None:
     assert kwargs["aggregation_strategy"] == "mean_thresholded"
 
 
-@pytest.mark.parametrize("local_key,global_key", [
-    ("predLocalThreshold", "predGlobalThreshold"),
-    ("pred_local_threshold", "pred_global_threshold"),
-])
 @pytest.mark.parametrize("nested", [False, True])
-def test_load_model_maps_threshold_aliases_to_canonical_names(local_key, global_key, nested):
-    """Compatibility spellings are consumed at the config boundary only."""
-    options = {local_key: 0.6, global_key: 0.8}
+def test_load_model_forwards_canonical_threshold_names(nested):
+    """The canonical pair works at either supported configuration level."""
+    options = {"segment_threshold": 0.6, "aggregation_threshold": 0.8}
     config = {"global_prediction": options} if nested else options
     with patch.object(orchestrator, "get_model_inference") as loader:
         orchestrator.load_model(config, Mock())
-    kwargs = loader.call_args.kwargs
-    assert kwargs["segment_threshold"] == 0.6
-    assert kwargs["aggregation_threshold"] == 0.8
-    assert local_key not in kwargs
-    assert global_key not in kwargs
+    assert loader.call_args.kwargs["segment_threshold"] == 0.6
+    assert loader.call_args.kwargs["aggregation_threshold"] == 0.8
 
 
-def test_load_model_threshold_precedence():
-    """Top-level canonical names win aliases and nested threshold settings."""
+@pytest.mark.parametrize("threshold", [None, 0.0, 0.7])
+@pytest.mark.parametrize("strict", [True, False])
+def test_load_model_threshold_precedence(threshold, strict):
+    """Top-level values, including None/zero/False, win nested configuration."""
     config = {
-        "segment_threshold": 0.7,
-        "predLocalThreshold": 0.6,
-        "predGlobalThreshold": 0.8,
-        "global_prediction": {"segment_threshold": 0.4, "aggregation_threshold": 0.3},
+        "segment_threshold": threshold,
+        "use_strict_require_n": strict,
+        "global_prediction": {"segment_threshold": 0.4, "aggregation_threshold": 0.3,
+                              "use_strict_require_n": not strict},
     }
     with patch.object(orchestrator, "get_model_inference") as loader:
         orchestrator.load_model(config, Mock())
-    assert loader.call_args.kwargs["segment_threshold"] == 0.7
-    assert loader.call_args.kwargs["aggregation_threshold"] == 0.8
+    assert loader.call_args.kwargs["segment_threshold"] == threshold
+    assert loader.call_args.kwargs["aggregation_threshold"] == 0.3
+    assert loader.call_args.kwargs["use_strict_require_n"] is strict
 
 
 def test_process_range_downloads_and_processes_clips(tmp_path) -> None:

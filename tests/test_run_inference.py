@@ -1443,7 +1443,7 @@ def test_run_inference_rejects_split_thresholds_for_onnx():
     from run_inference import run_inference
 
     with patch("run_inference.get_model_inference") as load_model:
-        with pytest.raises(ValueError, match="not supported with ONNX"):
+        with pytest.raises(ValueError, match="not currently supported with ONNX"):
             run_inference(
                 "clip.wav",
                 model_path="model.onnx",
@@ -1464,8 +1464,8 @@ def test_cli_forwards_split_threshold_options(tmp_path):
                 "run_inference.py",
                 wav_path,
                 "--model-path", "example/model",
-                "--pred-local-threshold", "0.6",
-                "--pred-global-threshold", "0.5",
+                "--segment-threshold", "0.6",
+                "--aggregation-threshold", "0.5",
                 "--require-n-positive-segments", "2",
                 "--no-use-strict-require-n",
             ],
@@ -1511,7 +1511,6 @@ def test_reported_positive_segments_use_effective_local_threshold(
 
 @pytest.mark.parametrize("local_flag,global_flag", [
     ("--segment-threshold", "--aggregation-threshold"),
-    ("--pred-local-threshold", "--pred-global-threshold"),
 ])
 def test_cli_local_threshold_excludes_segments_below_threshold(tmp_path, local_flag, global_flag):
     """The CLI reports no positives below an explicitly configured local cutoff."""
@@ -1540,3 +1539,38 @@ def test_cli_local_threshold_excludes_segments_below_threshold(tmp_path, local_f
     result = print_results.call_args.args[0]
     assert result["positive_segments_count"] == 0
     assert result["positive_segments"] == []
+
+
+@pytest.mark.parametrize("flag,expected", [
+    (None, None), ("--use-strict-require-n", True), ("--no-use-strict-require-n", False),
+])
+def test_cli_boolean_matches_variant_configuration(tmp_path, flag, expected):
+    """Standalone flags and embedded key/value booleans preserve the same value."""
+    from compare_models import parse_podsai_variant
+    from run_inference import main
+
+    wav_path = tmp_path / "clip.wav"
+    sf.write(wav_path, np.zeros(16000, dtype=np.float32), 16000)
+    argv = ["run_inference.py", str(wav_path), "--require-n-positive-segments", "2"]
+    if flag:
+        argv.append(flag)
+    with patch("sys.argv", argv), patch("run_inference.run_inference", return_value={}) as run, patch(
+        "run_inference.print_results"
+    ):
+        assert main() == 0
+    assert run.call_args.kwargs["use_strict_require_n"] is expected
+    spec = "strict=default,require_n_positive_segments=2"
+    if expected is not None:
+        spec += ",use_strict_require_n=" + str(expected).lower()
+    _, config = parse_podsai_variant(spec)
+    assert config.get("use_strict_require_n") is expected
+
+
+@pytest.mark.parametrize("flag", ["--pred-local-threshold", "--pred-global-threshold"])
+def test_unpublished_threshold_aliases_are_rejected(flag):
+    """Use the existing canonical CLI pair instead of new duplicate spellings."""
+    from run_inference import main
+
+    with patch("sys.argv", ["run_inference.py", "clip.wav", flag, "0.5"]), pytest.raises(SystemExit) as error:
+        main()
+    assert error.value.code == 2

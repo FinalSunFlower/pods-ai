@@ -362,12 +362,13 @@ def parse_podsai_variant(spec: str) -> tuple[str, Optional[dict]]:
 
     if "=" not in spec:
         raise ValueError(
-            f"invalid variant {spec!r}; expected NAME=STRATEGY[:OPTIONS]"
+            f"invalid variant {spec!r}; expected NAME=STRATEGY[:TOP_K][,OPTION=VALUE]..."
         )
 
     name, settings = spec.split("=", 1)
     name = name.strip()
-    parts = settings.strip().split(":")
+    aggregation, separator, options = settings.strip().partition(",")
+    parts = aggregation.split(":")
     strategy = parts[0].strip()
     if not name or name == "default":
         raise ValueError("Variant name must not be empty or 'default'")
@@ -378,9 +379,8 @@ def parse_podsai_variant(spec: str) -> tuple[str, Optional[dict]]:
         )
 
     config: dict[str, Any] = {"aggregation_strategy": strategy}
-    option_start = 1
     if strategy == "mean_top_k":
-        if len(parts) < 2:
+        if len(parts) != 2:
             raise ValueError("mean_top_k requires a positive top_k value")
         try:
             top_k = int(parts[1])
@@ -389,7 +389,8 @@ def parse_podsai_variant(spec: str) -> tuple[str, Optional[dict]]:
         if top_k <= 0:
             raise ValueError("top_k must be a positive integer")
         config["mean_top_k"] = top_k
-        option_start = 2
+    elif len(parts) != 1:
+        raise ValueError(f"{strategy} does not accept a top_k value")
 
     option_types = {
         "segment_threshold": float,
@@ -397,7 +398,7 @@ def parse_podsai_variant(spec: str) -> tuple[str, Optional[dict]]:
         "require_n_positive_segments": int,
     }
     allowed_options = {*option_types, "use_strict_require_n"}
-    for option in parts[option_start:]:
+    for option in options.split(",") if separator else []:
         if "=" not in option:
             raise ValueError(f"invalid option {option!r} in {spec!r}")
         key, value = (part.strip() for part in option.split("=", 1))
@@ -842,7 +843,7 @@ def main() -> int:
         "--podsai-variant",
         action="append",
         default=None,
-        metavar="NAME=STRATEGY[:TOP_K][:OPTION=VALUE]...",
+        metavar="NAME=STRATEGY[:TOP_K][,OPTION=VALUE]...",
         help=(
             "PODS-AI configuration variant to evaluate. "
             "Can be specified multiple times. "
@@ -850,9 +851,9 @@ def main() -> int:
             "the default config in the comparison. "
             "Append segment_threshold, aggregation_threshold, "
             "require_n_positive_segments, and use_strict_require_n options "
-            "after colons. Example: strict=mean_thresholded:"
-            "segment_threshold=0.6:aggregation_threshold=0.5:"
-            "require_n_positive_segments=2:use_strict_require_n=true."
+            "after commas. Example: strict=mean_thresholded,"
+            "segment_threshold=0.6,aggregation_threshold=0.5,"
+            "require_n_positive_segments=2,use_strict_require_n=true."
         ),
     )
     parser.add_argument(

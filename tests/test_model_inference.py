@@ -18,6 +18,21 @@ def test_factory_rejects_removed_model_type():
         get_model_inference(model_type="fastai")
 
 
+def test_onnx_factory_treats_unset_aggregation_options_as_omitted():
+    """Explicit None defaults must not leak unsupported kwargs into ONNX."""
+    from model_inference import get_model_inference
+
+    with patch("podsai_onnx_inference.get_podsai_onnx_inference") as factory:
+        result = get_model_inference(
+            model_path="model.onnx", model_type="podsai", threshold=0.7,
+            aggregation_strategy=None, mean_top_k=None, segment_threshold=None,
+            aggregation_threshold=None, require_n_positive_segments=None,
+            use_strict_require_n=None,
+        )
+    factory.assert_called_once_with("model.onnx", feature_extractor=None, threshold=0.7)
+    assert result is factory.return_value
+
+
 def test_orcahello_factory_forwards_model_revision():
     """The generic model factory forwards revisions to the OrcaHello loader."""
     from model_inference import get_model_inference

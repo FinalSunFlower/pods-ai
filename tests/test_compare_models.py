@@ -1419,7 +1419,7 @@ class TestMainCLI:
                 },
             ),
             (
-                "test=default:segment_threshold=0.5:aggregation_threshold=0.5",
+                "test=default,segment_threshold=0.5,aggregation_threshold=0.5",
                 "test",
                 {
                     "aggregation_strategy": "default",
@@ -1436,7 +1436,7 @@ class TestMainCLI:
                 },
             ),
             (
-                "strict2=default:segment_threshold=0.6:aggregation_threshold=0.5:require_n_positive_segments=2:use_strict_require_n=false",
+                "strict2=default,segment_threshold=0.6,aggregation_threshold=0.5,require_n_positive_segments=2,use_strict_require_n=false",
                 "strict2",
                 {
                     "aggregation_strategy": "default",
@@ -1522,7 +1522,7 @@ class TestMainCLI:
             "--podsai-variant", "default",
             "--podsai-variant", "thresholded=mean_thresholded",
             "--podsai-variant", "top3=mean_top_k:3",
-            "--podsai-variant", "strict2=default:segment_threshold=0.6:aggregation_threshold=0.5:require_n_positive_segments=2:use_strict_require_n=false",
+            "--podsai-variant", "strict2=default,segment_threshold=0.6,aggregation_threshold=0.5,require_n_positive_segments=2,use_strict_require_n=false",
             "--max-samples", "1",
         ]
 
@@ -1609,7 +1609,7 @@ class TestMainCLI:
                 ),
             ),
             (
-                "strict2=mean_thresholded:segment_threshold=0.6:aggregation_threshold=0.5:require_n_positive_segments=2:use_strict_require_n=true",
+                "strict2=mean_thresholded,segment_threshold=0.6,aggregation_threshold=0.5,require_n_positive_segments=2,use_strict_require_n=true",
                 (
                     "strict2",
                     {
@@ -1643,11 +1643,19 @@ class TestMainCLI:
             "top_negative=mean_top_k:-1",
             "top_float=mean_top_k:2.5",
             "top_invalid=mean_top_k:abc",
-            "strict=default:use_strict_require_n=maybe",
-            "count=default:require_n_positive_segments=-1",
-            "threshold=default:aggregation_threshold=1.1",
-            "old=default:pred_local_threshold=0.6",
-            "old=default:pred_global_threshold=0.5",
+            "strict=default,use_strict_require_n=maybe",
+            "count=default,require_n_positive_segments=-1",
+            "threshold=default,aggregation_threshold=1.1",
+            "old=default,pred_local_threshold=0.6",
+            "old=default,pred_global_threshold=0.5",
+            "duplicate=default,segment_threshold=0.5,segment_threshold=0.6",
+            "empty=default,segment_threshold=",
+            "empty=default,require_n_positive_segments=",
+            "empty=default,use_strict_require_n=",
+            "trailing=default,",
+            "missing=default,segment_threshold",
+            "unknown=default,unknown=1",
+            "old_syntax=default:segment_threshold=0.5",
         ],
     )
     def test_podsai_variant_invalid(self, variant):

@@ -1790,7 +1790,7 @@ def test_default_split_and_disabled_count_are_equivalent(sequence, predict_defau
     from compare_models import parse_podsai_variant
 
     _, split = parse_podsai_variant(
-        "test=default:segment_threshold=0.5:aggregation_threshold=0.5"
+        "test=default,segment_threshold=0.5,aggregation_threshold=0.5"
     )
     for options in [split, {"require_n_positive_segments": 0},
                     {**split, "require_n_positive_segments": 0}]:
@@ -1875,3 +1875,29 @@ def test_default_labels_include_accepted_fallback_class(
     assert result["global_prediction"] == {"resident": 1, "transient": 2, "water": 0}[expected_label]
     assert result["global_prediction_label"] == expected_label
     assert result["global_prediction_labels"] == expected_labels
+    from LiveInferenceOrchestrator import build_tags_list
+
+    expected_tags = {"water": [], "resident": ["srkw"], "transient": ["transient"]}
+    assert build_tags_list(result) == expected_tags[expected_label]
+
+
+@pytest.mark.parametrize("sequence,events,detected", [
+    ([0] * 12, 0, False),
+    ([1] + [0] * 11, 1, False),
+    ([1, 1] + [0] * 10, 1, False),
+    ([1, 0, 1] + [0] * 9, 2, True),
+    ([1, 1, 1] + [0] * 9, 2, True),
+    ([1, 1, 0, 1, 1] + [0] * 7, 2, True),
+])
+def test_default_event_requirement_is_distinct_from_segment_gate(
+    sequence, events, detected, predict_default_segments,
+):
+    """Keep default's two-segment event collapsing, even with a permissive N=1."""
+    from podsai_inference import count_non_adjacent_positive_events
+
+    assert count_non_adjacent_positive_events(sequence) == events
+    segments = [[0.2, 0.8, 0, 0, 0, 0, 0, 0] if value else
+                [0.8, 0.2, 0, 0, 0, 0, 0, 0] for value in sequence]
+    result = predict_default_segments(segments, require_n_positive_segments=1)
+    assert result["global_detection"] is detected
+    assert result["num_local_positives"] == sum(sequence)

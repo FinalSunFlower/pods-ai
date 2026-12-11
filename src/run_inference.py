@@ -252,7 +252,7 @@ def run_inference(wav_path: str, model_type: str = "podsai",
         and model_path.lower().endswith(".onnx")
     ):
         raise ValueError(
-            "Split thresholds and require-N options are not supported with ONNX models."
+            "Split thresholds and require-N options are not currently supported with ONNX models."
         )
 
     if model_type == "orcahello":
@@ -541,14 +541,14 @@ def main() -> int:
         help="Feature extractor/config to use when --model-path is an ONNX file.",
     )
     parser.add_argument(
-        "--segment-threshold", "--pred-local-threshold",
+        "--segment-threshold",
         dest="segment_threshold",
         type=float,
         default=None,
         help="PODS-AI segment-level qualification threshold.",
     )
     parser.add_argument(
-        "--aggregation-threshold", "--pred-global-threshold",
+        "--aggregation-threshold",
         dest="aggregation_threshold",
         type=float,
         default=None,

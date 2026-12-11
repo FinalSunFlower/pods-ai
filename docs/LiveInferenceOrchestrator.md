@@ -111,11 +111,15 @@ per-call `threshold` (normally 0.5). `default` retains event counting, class
 ordering, and confidence statistics; `min_num_positive_calls_threshold` still
 controls its scaled event requirement when thresholds or require-N are set.
 
-At the config boundary, `predLocalThreshold` / `predGlobalThreshold` and the
-older `pred_local_threshold` / `pred_global_threshold` spellings map directly
-to the canonical pair. Within one config block, canonical names win aliases.
-Top-level settings win settings nested under `global_prediction`. The model
-stores only `segment_threshold` and `aggregation_threshold`.
+Top-level settings win settings nested under `global_prediction`, including
+explicit `None` values. Use only the canonical threshold names shown above.
+The model stores only `segment_threshold` and `aggregation_threshold`.
+
+`min_num_positive_calls_threshold` (default 2) caps default's scaled event
+requirement at `min(max(1, ceil(segment_count/10)), configured_cap)`.
+Two adjacent positive segments count as one event; a run of L positives counts
+as `ceil(L/2)` events. This is distinct from the additional per-class segment
+count below.
 
 `require_n_positive_segments` is an additional independent per-positive-class
 gate. `None` or `0` disables it; negative values are rejected. For N > 0,
